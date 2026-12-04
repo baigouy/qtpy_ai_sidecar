@@ -396,9 +396,19 @@ def recommendation():
 
 
 def official_backend(gpu, mac):
-    if mac or platform.system() == 'Darwin':
+    """The official llama.cpp build to download. `gpu` is an NVIDIA card's memory (nvidia-smi):
+    CUDA then, on Windows and Linux x64 (user 2026-12-04, Qwen4 35B-A3B on an RTX 5090 laptop,
+    b12977: a 29k-token prompt read at 2,665 vs 2,070 tokens/s, written at 72 vs 61, loaded in
+    35 vs 71 s against Vulkan; about 770 MB instead of 40)."""
+    system = platform.system()
+    if mac or system == 'Darwin':
         return 'metal'
-    return 'vulkan' if gpu or platform.system() == 'Windows' else 'cpu'
+    if gpu and system in ('Windows', 'Linux') and platform.machine().lower() in ('amd64', 'x86_64'):
+        return 'cuda'
+    return 'vulkan' if gpu or system == 'Windows' else 'cpu'
+
+
+RUNTIME_SIZES = {'cuda': 'about 800 MB'}
 
 
 def plan(config, model=None, name=None, say=lambda text: None):
@@ -454,8 +464,10 @@ def download_text(p):
         lines.append(f"• the model {repo.split('/')[-1].replace('-GGUF', '')}"
                      + (f' (about {size} GB)' if size else '') + ' from Hugging Face (huggingface.co)')
     if p['download_runtime']:
-        lines.append(f"• llama.cpp, which runs the model (official {p['download_runtime']} build, "
-                     'about 50 to 200 MB) from GitHub (github.com/ggml-org/llama.cpp)')
+        backend = p['download_runtime']
+        kind = 'CUDA build, the fastest on NVIDIA cards' if backend == 'cuda' else backend + ' build'
+        lines.append(f"• llama.cpp, which runs the model (official {kind}, {RUNTIME_SIZES.get(backend, 'about 50 to 200 MB')})"
+                     ' from GitHub (github.com/ggml-org/llama.cpp)')
     return '\n'.join(lines)
 
 
@@ -485,17 +497,28 @@ def run_plan(config, p, emit=lambda progress: None, cancel=None, say=lambda text
         name = Path(model).stem
         notes.insert(0, f'downloaded {Path(model).name}')
     if p['download_runtime']:
-        say('Asking GitHub for the official llama.cpp build…')
-        try:
-            release = downloads.check_runtime(p['download_runtime'])
-        except Exception as exc:
-            raise RuntimeError(f'Could not reach GitHub to download llama.cpp ({exc}). '
-                               'Check the internet connection.') from exc
-        say(f"Downloading llama.cpp {release.get('tag', '')} ({p['download_runtime']})…")
-        executable = downloads.install_runtime(release, storage, emit, cancel)
-        ok, problem = works(executable)
+        backend = p['download_runtime']
+        while True:
+            say('Asking GitHub for the official llama.cpp build…')
+            try:
+                release = downloads.check_runtime(backend)
+            except Exception as exc:
+                if backend == 'cuda':        # no CUDA build in the recent releases: the Vulkan one
+                    backend = 'vulkan'
+                    continue
+                raise RuntimeError(f'Could not reach GitHub to download llama.cpp ({exc}). '
+                                   'Check the internet connection.') from exc
+            say(f"Downloading llama.cpp {release.get('tag', '')} ({backend})…")
+            executable = downloads.install_runtime(release, storage, emit, cancel)
+            ok, problem = works(executable)
+            if ok or backend != 'cuda':
+                break
+            # the CUDA build needs a recent NVIDIA driver; the Vulkan one (about 40 MB) runs on any card
+            notes.append(f'the CUDA build does not start here ({problem}), so the Vulkan one is used')
+            backend = 'vulkan'
         if not ok:
             raise RuntimeError(f'The downloaded llama.cpp does not start on this computer: {problem}')
+        p = dict(p, download_runtime=backend)
         if model is not None and not reads_model(executable, model_names(model)):
             raise RuntimeError('Even the newest llama.cpp cannot read this model yet. '
                                'Choose another model with the Model button, or use an online service.')

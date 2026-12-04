@@ -105,12 +105,47 @@ def asset_suffix(system, machine, backend):
     raise ValueError('No official runtime mapping for this OS/backend; use an existing executable')
 
 
+# the official CUDA 12 builds (CUDA 13 needs a newer driver) and the CUDA libraries they need,
+# a second archive: llama-b12977-bin-win-cuda-12.4-x64.zip + cudart-llama-bin-win-cuda-12.4-x64.zip
+CUDA_ASSETS = {'Windows': ('-bin-win-cuda-', '-x64.zip'), 'Linux': ('-bin-ubuntu-cuda-', '-x64.tar.gz')}
+
+
+def cuda_assets(assets, system):
+    """(llama.cpp, CUDA libraries) assets of a release's CUDA 12 x64 build; None when it has none."""
+    import re
+    start, end = CUDA_ASSETS[system]
+    for asset in assets:
+        found = re.search(re.escape(start) + r'(12\.\d+)' + re.escape(end) + '$', asset['name'])
+        if found and not asset['name'].startswith('cudart'):
+            libraries = next((a for a in assets if a['name'].startswith('cudart')
+                              and a['name'].endswith(start + found.group(1) + end)), None)
+            if libraries:
+                return asset, libraries
+    return None
+
+
 def check_runtime(backend='vulkan'):
     system, machine = platform.system(), platform.machine()
-    suffix = asset_suffix(system, machine, backend)
+    if backend == 'cuda':
+        if system not in CUDA_ASSETS or machine.lower() not in ('amd64', 'x86_64'):
+            raise ValueError('No official CUDA build for this computer; use the vulkan or cpu build')
+    else:
+        suffix = asset_suffix(system, machine, backend)
     releases = metadata('https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15')
     for release in releases:
-        if release.get('draft') or release.get('prerelease'):
+        # not 'prerelease': llama.cpp marks every bNNNNN build so and its full releases (v1.1.1,
+        # 2026-12-04) hold no programs: skipping them found nothing at all
+        if release.get('draft'):
+            continue
+        if backend == 'cuda':
+            pair = cuda_assets(release.get('assets', []), system)
+            if pair:
+                main, libraries = pair
+                return {'tag': release['tag_name'], 'backend': backend, 'name': main['name'],
+                        'url': main['browser_download_url'], 'sha256': main.get('digest'),
+                        'size': main['size'] + libraries['size'], 'system': system, 'architecture': machine,
+                        'libraries': {'name': libraries['name'], 'url': libraries['browser_download_url'],
+                                      'sha256': libraries.get('digest'), 'size': libraries['size']}}
             continue
         for asset in release.get('assets', []):
             if asset['name'].endswith(suffix):
@@ -120,7 +155,9 @@ def check_runtime(backend='vulkan'):
     raise ValueError('No compatible official runtime found in recent releases')
 
 
-def extract_runtime(archive, folder):
+def extract_runtime(archive, folder, server=True):
+    """Unpack a llama.cpp archive safely; returns its llama-server (server False: an archive of
+    libraries only, the CUDA one, returns the folder)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     root = folder.resolve()
@@ -166,6 +203,8 @@ def extract_runtime(archive, folder):
                     target.symlink_to(os.path.relpath(destination, target.parent))
                 else:
                     os.link(destination, target)
+    if not server:
+        return root
     binaries = list(root.rglob('llama-server.exe')) + list(root.rglob('llama-server'))
     if len(binaries) != 1:
         raise ValueError('Expected exactly one llama-server executable')
@@ -175,7 +214,7 @@ def extract_runtime(archive, folder):
 def install_runtime(item, root, emit, cancel):
     root = Path(root)
     import re
-    if not re.fullmatch(r'[\w.\-]+', item['tag']) or item['backend'] not in ('vulkan', 'cpu', 'metal'):
+    if not re.fullmatch(r'[\w.\-]+', item['tag']) or item['backend'] not in ('vulkan', 'cpu', 'metal', 'cuda'):
         raise ValueError('Invalid runtime release identity')
     folder = root / 'runtimes' / (item['tag'] + '-' + item['backend'] + '-' + platform.system() + '-' + platform.machine())
     if folder.exists():
@@ -184,10 +223,17 @@ def install_runtime(item, root, emit, cancel):
             return binaries[0]
         raise ValueError('Existing runtime folder is incomplete; choose another release')
     archive = download(item['url'], root / 'downloads' / item['name'], item['sha256'], emit, cancel)
+    libraries = item.get('libraries')
+    if libraries:            # the CUDA libraries, put beside llama-server
+        if not re.fullmatch(r'[\w.\-]+', libraries['name']):
+            raise ValueError('Invalid runtime library archive name')
+        libraries = download(libraries['url'], root / 'downloads' / libraries['name'], libraries['sha256'], emit, cancel)
     folder.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix='install-', dir=folder.parent))
     try:
         executable = extract_runtime(archive, staging)
+        if libraries:
+            extract_runtime(libraries, executable.parent, server=False)
         relative = executable.relative_to(staging)
         (staging / 'release.json').write_text(json.dumps(item, indent=2), encoding='utf-8')
         if cancel.is_set():

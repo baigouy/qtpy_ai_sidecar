@@ -60,6 +60,7 @@ def _computer(monkeypatch, tmp_path, model=True, runtime=True, gpu=24):
     monkeypatch.setattr(discover, 'runtime_folders', lambda storage=None: [backends, Path(storage) / 'runtimes'])
     monkeypatch.setattr(discover.shutil, 'which', lambda name: None)
     monkeypatch.setattr(discover.platform, 'system', lambda: 'Windows')
+    monkeypatch.setattr(discover.platform, 'machine', lambda: 'AMD64')    # an NVIDIA card: the CUDA build
     monkeypatch.setattr(hardware, 'apple_silicon', lambda: False)
     monkeypatch.setattr(hardware, 'gpu_memory_gib', lambda: gpu)
     monkeypatch.setattr(hardware, 'system_memory_gib', lambda: 16)     # not this computer's (Qwen4 needs 28+)
@@ -84,7 +85,7 @@ def test_a_llama_server_that_does_not_start_is_skipped_then_the_official_one_off
     _computer(monkeypatch, tmp_path)
     monkeypatch.setattr(discover, 'works', lambda exe: (False, 'exit code 3221225781, no message (a missing library?)'))
     p = discover.plan(Config(application='Demo', state_dir=str(tmp_path / 'state')))
-    assert p['executable'] is None and p['download_runtime'] == 'vulkan' and not p['download_model']
+    assert p['executable'] is None and p['download_runtime'] == 'cuda' and not p['download_model']
     assert 'missing library' in p['problems'][0]
     text = discover.download_text(p)
     assert 'llama.cpp' in text and 'github.com' in text and 'Hugging Face' not in text
@@ -100,7 +101,7 @@ def test_ollama_only_computer(tmp_path, monkeypatch):
     monkeypatch.setenv('OLLAMA_MODELS', str(root))
     p = discover.plan(Config(application='Demo', state_dir=str(tmp_path / 'state')))
     assert p['model'] == root / 'blobs' / 'sha256-abc' and p['name'] == 'qwen3.8:27b'
-    assert p['download_runtime'] == 'vulkan' and not p['download_model']    # Ollama ships no llama-server
+    assert p['download_runtime'] == 'cuda' and not p['download_model']    # Ollama ships no llama-server
     monkeypatch.setattr(downloads, 'check_runtime', lambda backend: {'tag': 'b1', 'backend': backend})
     monkeypatch.setattr(downloads, 'install_runtime', lambda item, root_, emit, cancel: tmp_path / 'rt' / 'llama-server.exe')
     config = Config(application='Demo', state_dir=str(tmp_path / 'state'))
@@ -148,7 +149,7 @@ def test_nothing_found_downloads_the_recommended_model_and_llama_cpp(tmp_path, m
     monkeypatch.setattr(downloads, 'install_runtime', lambda item, root, emit, cancel: Path(root) / 'runtimes' / 'b1-vulkan' / 'llama-server.exe')
     config = Config(application='Demo', state_dir=str(tmp_path / 'state'))
     message = discover.setup(config)
-    assert got == [Q27, 'Qwen3.8-27B-Q4_K_M.gguf', 'mmproj-Qwen3.8-27B-BF16.gguf', 'vulkan']
+    assert got == [Q27, 'Qwen3.8-27B-Q4_K_M.gguf', 'mmproj-Qwen3.8-27B-BF16.gguf', 'cuda']
     assert config.runtime['model'].endswith('Qwen3.8-27B-Q4_K_M.gguf') and 'downloaded' in message
     assert 'installed llama.cpp' in message
 

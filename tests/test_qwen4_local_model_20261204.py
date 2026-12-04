@@ -174,6 +174,75 @@ def test_llama_cpp_fits_a_model_larger_than_the_card_by_itself(monkeypatch, tmp_
     assert seen[seen.index('-ngl') + 1] == '99'
 
 
+def _asset(name, size=10):
+    return {'name': name, 'browser_download_url': 'https://test.invalid/' + name, 'digest': 'sha256:' + 'a' * 64,
+            'size': size}
+
+
+@pytest.mark.parametrize('system, machine, gpu, backend', [('Windows', 'AMD64', 24, 'cuda'), ('Linux', 'x86_64', 8, 'cuda'),
+                                                           ('Windows', 'AMD64', None, 'vulkan'),
+                                                           ('Linux', 'aarch64', 24, 'vulkan'), ('Linux', 'x86_64', None, 'cpu')])
+def test_an_nvidia_card_gets_the_cuda_build(monkeypatch, system, machine, gpu, backend):
+    """User 2026-12-04: "CUDA is much better and we should use CUDA" (Qwen4 on CUDA vs Vulkan:
+    a 29k-token prompt read 29% faster, written 19% faster, loaded in half the time)."""
+    monkeypatch.setattr(discover.platform, 'system', lambda: system)
+    monkeypatch.setattr(discover.platform, 'machine', lambda: machine)
+    assert discover.official_backend(gpu, mac=False) == backend
+
+
+def test_the_cuda_build_comes_with_its_libraries(monkeypatch, tmp_path):
+    import io
+    import zipfile
+    from qtpy_ai_sidecar import downloads
+    empty = {'tag_name': 'v1.1.1', 'prerelease': False, 'assets': [_asset('notes.txt')]}
+    release = {'tag_name': 'b12977', 'prerelease': True, 'assets': [
+        _asset('cudart-llama-bin-win-cuda-13.5-x64.zip'), _asset('llama-b12977-bin-win-cuda-13.5-x64.zip'),
+        _asset('llama-b12977-bin-win-vulkan-x64.zip'), _asset('llama-b12977-bin-win-cuda-12.4-x64.zip', 375),
+        _asset('cudart-llama-bin-win-cuda-12.4-x64.zip', 391)]}
+    monkeypatch.setattr(downloads.platform, 'system', lambda: 'Windows')
+    monkeypatch.setattr(downloads.platform, 'machine', lambda: 'AMD64')
+    monkeypatch.setattr(downloads, 'metadata', lambda url, headers=None: [empty, release])   # as on GitHub, 2026-12-04
+    item = downloads.check_runtime('cuda')
+    assert item['name'] == 'llama-b12977-bin-win-cuda-12.4-x64.zip'           # CUDA 12: older drivers too
+    assert item['libraries']['name'] == 'cudart-llama-bin-win-cuda-12.4-x64.zip' and item['size'] == 766
+    linux = [_asset('llama-b12977-bin-ubuntu-cuda-12.8-x64.tar.gz'), _asset('cudart-llama-b12977-bin-ubuntu-cuda-12.8-x64.tar.gz')]
+    assert downloads.cuda_assets(linux, 'Linux')[1]['name'].startswith('cudart')
+    assert downloads.cuda_assets(release['assets'][2:3], 'Windows') is None
+
+    def archive(name, files):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as out:
+            for file in files:
+                out.writestr(file, b'x')
+        path = tmp_path / ('src-' + name)
+        path.write_bytes(data.getvalue())
+        return path
+
+    made = {item['name']: archive(item['name'], ['llama-server.exe', 'ggml-cuda.dll']),
+            item['libraries']['name']: archive(item['libraries']['name'], ['cudart64_12.dll', 'cublas64_12.dll'])}
+    monkeypatch.setattr(downloads, 'download', lambda url, destination, expected, emit, cancel, headers=None:
+                        made[Path(destination).name])
+    executable = downloads.install_runtime(item, tmp_path / 'state', lambda *a: None, threading.Event())
+    assert {p.name for p in executable.parent.iterdir()} >= {'llama-server.exe', 'cudart64_12.dll', 'cublas64_12.dll'}
+    assert 'cuda' in executable.parent.name and discover.runtime_kind(executable) == 'cuda'
+
+
+def test_a_cuda_build_that_does_not_start_falls_back_to_vulkan(monkeypatch, tmp_path):
+    from qtpy_ai_sidecar import downloads
+    asked = []
+    monkeypatch.setattr(downloads, 'check_runtime', lambda backend: asked.append(backend) or {'tag': 'b1', 'backend': backend})
+    monkeypatch.setattr(downloads, 'install_runtime', lambda item, root, emit, cancel:
+                        tmp_path / ('b1-' + item['backend']) / 'llama-server.exe')
+    monkeypatch.setattr(discover, 'works', lambda exe: (False, 'driver too old') if 'cuda' in Path(exe).parent.name else (True, ''))
+    model = _gguf(tmp_path / 'Qwen3.5-9B-Q4_K_M.gguf', 'qwen35', 'qwen35')
+    p = {'model': model, 'name': 'Qwen3.5-9B', 'executable': None, 'download_model': None, 'download_runtime': 'cuda',
+         'notes': [], 'why': '', 'problems': []}
+    config = Config(application='Demo', state_dir=str(tmp_path / 'state'))
+    message = discover.run_plan(config, p)
+    assert asked == ['cuda', 'vulkan'] and 'b1-vulkan' in config.runtime['executable']
+    assert 'the CUDA build does not start here' in message and 'installed llama.cpp (vulkan)' in message
+
+
 def test_a_too_old_llama_cpp_says_so_and_what_to_do(tmp_path):
     log = tmp_path / 'llama-server.log'
     log.write_text("E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer "

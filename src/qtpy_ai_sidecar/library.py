@@ -89,7 +89,7 @@ class LibraryDialog(QDialog):
         layout.addWidget(local_model)
         row = QHBoxLayout()
         self.backend = QComboBox()
-        self.backend.addItems(['metal', 'cpu'] if platform.system() == 'Darwin' else ['vulkan', 'cpu'])
+        self.backend.addItems(['metal', 'cpu'] if platform.system() == 'Darwin' else ['vulkan', 'cuda', 'cpu'])
         row.addWidget(self.backend)
         check = QPushButton('Check official llama.cpp updates')
         check.clicked.connect(lambda: self.run('runtime_release', lambda: downloads.check_runtime(self.backend.currentText())))
