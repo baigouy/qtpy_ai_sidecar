@@ -105,6 +105,101 @@ def is_gguf(path):
         return False
 
 
+_GGUF_SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+
+
+def model_names(path):
+    """(architecture, pre-tokenizer) a GGUF model needs llama.cpp to know, read from its header;
+    '' for one it does not give or a file that cannot be read."""
+    import struct
+    found = {}
+    wanted = ('general.architecture', 'tokenizer.ggml.pre')
+    try:
+        with open(path, 'rb') as f:
+            def read(fmt):
+                size = struct.calcsize(fmt)
+                return struct.unpack(fmt, f.read(size))[0]
+
+            def text():
+                return f.read(read('<Q')).decode('utf-8', errors='replace')
+
+            def skip(kind):
+                if kind == 8:
+                    f.seek(read('<Q'), 1)
+                elif kind == 9:
+                    inner, count = read('<I'), read('<Q')
+                    if inner in _GGUF_SIZES:
+                        f.seek(_GGUF_SIZES[inner] * count, 1)
+                    else:
+                        for _ in range(count):
+                            skip(inner)
+                else:
+                    f.seek(_GGUF_SIZES[kind], 1)
+
+            if f.read(4) != b'GGUF' or read('<I') < 2:
+                return '', ''
+            read('<Q')                               # tensor count
+            for _ in range(read('<Q')):
+                key, kind = text(), read('<I')
+                if key in wanted and kind == 8:
+                    found[key] = text()
+                    if len(found) == len(wanted):
+                        break
+                else:
+                    skip(kind)
+    except (OSError, struct.error, KeyError, ValueError):
+        pass
+    return tuple(found.get(k, '') for k in wanted)
+
+
+_LIBRARIES = {}
+
+
+def _library_bytes(executable):
+    """The bytes of a llama-server build's llama libraries (and of the program itself, for a
+    single-file build), where the names of the models it knows are written; b'' when none."""
+    executable = Path(executable)
+    key = str(executable)
+    if key not in _LIBRARIES:
+        folders = [executable.parent, executable.parent.parent / 'lib']      # Homebrew: ../lib
+        files = [executable] + [p for folder in folders if folder.is_dir() for p in sorted(folder.iterdir())
+                                if 'llama' in p.name.lower() and p != executable
+                                and p.suffix.lower() in ('.dll', '.so', '.dylib', '')]
+        data = b''
+        for p in files:
+            try:
+                if p.is_file() and p.stat().st_size < 400 * 1024**2:
+                    data += p.read_bytes()
+            except OSError:
+                pass
+        _LIBRARIES[key] = data
+    return _LIBRARIES[key]
+
+
+def _knows(data, name):
+    """The name is written in the build as a word of its own (C string)."""
+    return re.search(rb'(?<![A-Za-z0-9_.\-])' + re.escape(name.encode()) + rb'\x00', data) is not None
+
+
+def reads_model(executable, names):
+    """False when this llama.cpp does not know the model's architecture or pre-tokenizer: too
+    old for it (2026-12-04: LM Studio's 2.69 build and Qwen4, "unknown pre-tokenizer type:
+    'qwen4'", a day after llama.cpp added it). True when it knows both, or when that cannot be
+    told. `names`: model_names() of the file, or hardware.MODEL_NAMES of a model to download."""
+    data = _library_bytes(executable)
+    wanted = [n for n in (names or ()) if n and n != 'default']
+    if not data or not wanted or not _knows(data, 'llama'):
+        return True
+    return all(_knows(data, n) for n in wanted)
+
+
+def fits_by_itself(executable):
+    """This llama.cpp can fit a model in the graphics memory by itself (its --fit, on by default
+    but only when -ngl is not given): a model larger than the graphics memory then keeps part
+    of it in the system memory instead of failing (Qwen4 35B-A3B, 36 GB, on 24 GB, 2026-12-04)."""
+    return b'LLAMA_ARG_FIT\x00' in _library_bytes(executable)
+
+
 def works(executable):
     """(True, '') when this llama-server starts (--version, with its libraries); else (False, why)."""
     import subprocess
@@ -283,9 +378,10 @@ def apply(config, model, executable, name=None):
     config.api_key_env = ''
     config.thinking_backend = 'llama_cpp'
     # its own context, not an online model's (chat 2026-11-23: Mistral's 200,000 tokens were
-    # kept, so llama.cpp reserved memory for 200k): 64k for the 27B model, as it was tested,
-    # 32k for the smaller ones
-    config.context_tokens = 65536 if '27b' in config.runtime['model_name'].lower() else 32768
+    # kept, so llama.cpp reserved memory for 200k): 64k for the 27B and 35B-A3B models, as they
+    # were tested, 32k for the smaller ones
+    big = ('27b', '35b-a3b', '35b:a3b')
+    config.context_tokens = 65536 if any(b in config.runtime['model_name'].lower() for b in big) else 32768
     config.output_tokens = min(config.output_tokens, config.context_tokens // 4)
     config.model = config.runtime['model_name']          # not the online model's name
 
@@ -295,7 +391,7 @@ def recommendation():
     mac = hardware.apple_silicon()
     gpu = None if mac else hardware.gpu_memory_gib()
     repo, why = (hardware.recommended_model(ram_gib=hardware.system_memory_gib(), unified=True)
-                 if mac else hardware.recommended_model(gpu_gib=gpu))
+                 if mac else hardware.recommended_model(gpu_gib=gpu, ram_gib=hardware.system_memory_gib()))
     return repo, why, gpu, mac
 
 
@@ -328,7 +424,16 @@ def plan(config, model=None, name=None, say=lambda text: None):
             out['name'] = next((m['name'] for m in models if m['path'] == best), best.stem)
             out['notes'].append(f"{out['name']} found in {where(best)}")
     say('Checking llama.cpp on this computer…')
+    names = model_names(out['model']) if out['model'] else hardware.MODEL_NAMES.get(out['download_model'])
+    too_old = []           # (folder of builds, version): its older builds are too old as well
     for executable in ranked_runtimes(find_runtimes(runtime_folders(storage)), gpu, mac):
+        family, version = Path(executable).parent.parent, _version(Path(executable))
+        if any(family == f and version <= v for f, v in too_old):
+            continue                                 # LM Studio keeps ~20 builds: 23 s to look in all
+        if not reads_model(executable, names):       # a newer one is downloaded instead (after asking)
+            out['problems'].append(f'{executable}: too old for this model')
+            too_old.append((family, version))
+            continue
         ok, problem = works(executable)
         if ok:
             out['executable'] = executable
@@ -391,6 +496,9 @@ def run_plan(config, p, emit=lambda progress: None, cancel=None, say=lambda text
         ok, problem = works(executable)
         if not ok:
             raise RuntimeError(f'The downloaded llama.cpp does not start on this computer: {problem}')
+        if model is not None and not reads_model(executable, model_names(model)):
+            raise RuntimeError('Even the newest llama.cpp cannot read this model yet. '
+                               'Choose another model with the Model button, or use an online service.')
         notes.append(f"installed llama.cpp ({p['download_runtime']})")
     if model is None or executable is None:
         raise RuntimeError('Nothing to run: no model or no llama.cpp.')

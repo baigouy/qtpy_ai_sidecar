@@ -62,6 +62,7 @@ def _computer(monkeypatch, tmp_path, model=True, runtime=True, gpu=24):
     monkeypatch.setattr(discover.platform, 'system', lambda: 'Windows')
     monkeypatch.setattr(hardware, 'apple_silicon', lambda: False)
     monkeypatch.setattr(hardware, 'gpu_memory_gib', lambda: gpu)
+    monkeypatch.setattr(hardware, 'system_memory_gib', lambda: 16)     # not this computer's (Qwen4 needs 28+)
     monkeypatch.setattr(discover, 'works', lambda exe: (True, ''))       # the fake llama-server "starts"
 
 

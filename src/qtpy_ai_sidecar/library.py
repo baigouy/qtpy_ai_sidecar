@@ -26,7 +26,7 @@ class LibraryDialog(QDialog):
         try:
             recommended, why = recommend_for_this_computer()
         except Exception:
-            recommended, why = LOCAL_MODELS[1][0], ''
+            recommended, why = LOCAL_MODELS[-2][0], ''          # the 9B: runs on most computers
         # one button does it all (user 2026-11-23: "too complex"): it finds the model and
         # llama.cpp on this computer (LM Studio's too), else downloads them
         intro = QLabel('The assistant can run on this computer: private, free, no API key. '
@@ -174,7 +174,7 @@ class LibraryDialog(QDialog):
         if wanted and not self.downloads_agreed:
             text = 'To run the assistant on this computer, this will download from the internet:\n\n' + wanted
             if plan['problems']:
-                text += ('\n\nllama.cpp found on this computer does not start here:\n'
+                text += ('\n\nllama.cpp found on this computer cannot be used:\n'
                          + '\n'.join('• ' + p for p in plan['problems'][:3]))
             text += '\n\nDownloads are checked (SHA256) and kept in the chat’s own folder. Download now?'
             answer = QMessageBox.question(self, 'Download for the local model', text,

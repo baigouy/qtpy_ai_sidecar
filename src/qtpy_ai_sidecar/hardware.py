@@ -7,13 +7,25 @@ import subprocess
 
 # repository, label, the memory it needs to run with the chat's 64k context (GiB, Q4_K_M)
 LOCAL_MODELS = [
+    # PyFigures file-MCP suite 2026-12-04: 48/50 like the 27B, faster per request (about 3B
+    # parameters work per word); its 36 GB file is larger than the graphics memory: llama.cpp
+    # keeps part of it in the system memory (its --fit), hence the RAM it needs below
+    ('lmstudio-community/Qwen4-35B-A3B-GGUF',
+     'Qwen4 35B-A3B: best and fastest, needs about 20 GB of graphics memory and 32 GB of system memory', 20),
     ('lmstudio-community/Qwen3.8-27B-GGUF', 'Qwen3.8 27B: best results, needs about 20 GB of graphics memory', 20),
     ('lmstudio-community/Qwen3.5-9B-GGUF', 'Qwen3.5 9B: single requests, about 8 GB of graphics memory', 8),
     ('lmstudio-community/Qwen3.5-4B-GGUF', 'Qwen3.5 4B: small graphics cards or no graphics card (slow)', 0),
 ]
+# system memory a model also needs (GiB; total as the system reports it, so a "32 GB" computer
+# shows about 31); on Apple Silicon, the unified memory it needs instead of the graphics memory
+SYSTEM_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 28}
+UNIFIED_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 42}
+# what llama.cpp must know to read the model (GGUF general.architecture, tokenizer.ggml.pre):
+# checked before a model is downloaded, against the llama.cpp builds on this computer
+MODEL_NAMES = {'lmstudio-community/Qwen4-35B-A3B-GGUF': ('qwen4exp', 'qwen4')}
 # approximate download (Q4_K_M model + its vision projector), GB
-DOWNLOAD_GB = {'lmstudio-community/Qwen3.8-27B-GGUF': 18, 'lmstudio-community/Qwen3.5-9B-GGUF': 7,
-               'lmstudio-community/Qwen3.5-4B-GGUF': 3}
+DOWNLOAD_GB = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 37, 'lmstudio-community/Qwen3.8-27B-GGUF': 18,
+               'lmstudio-community/Qwen3.5-9B-GGUF': 7, 'lmstudio-community/Qwen3.5-4B-GGUF': 3}
 
 
 def gpu_memory_gib():
@@ -52,9 +64,14 @@ def apple_silicon():
 
 def recommended_model(gpu_gib=None, ram_gib=None, unified=False):
     """(repository, why) of the largest model this memory runs. On Apple Silicon the graphics
-    share the system memory, of which about 3/4 can be given to the model."""
+    share the system memory, of which about 3/4 can be given to the model. A model that also
+    needs system memory is left out when that memory is unknown."""
     usable = (ram_gib or 0) * 0.75 if unified else gpu_gib
     for repo, label, need in LOCAL_MODELS:
+        if unified:
+            need = UNIFIED_MEMORY.get(repo, need)
+        elif repo in SYSTEM_MEMORY and (ram_gib is None or ram_gib < SYSTEM_MEMORY[repo]):
+            continue
         if usable is not None and usable >= need and need:
             kind = 'unified memory' if unified else 'graphics memory'
             return repo, f'{label} (this computer: {usable / (0.75 if unified else 1):.0f} GB of {kind})'
@@ -67,4 +84,4 @@ def recommended_model(gpu_gib=None, ram_gib=None, unified=False):
 def recommend_for_this_computer():
     if apple_silicon():
         return recommended_model(ram_gib=system_memory_gib(), unified=True)
-    return recommended_model(gpu_gib=gpu_memory_gib())
+    return recommended_model(gpu_gib=gpu_memory_gib(), ram_gib=system_memory_gib())

@@ -15,7 +15,7 @@ def test_graphics_memory_picks_the_model(gpu, repo):
     assert gpu is None or f'this computer: {gpu} GB' in why
 
 
-@pytest.mark.parametrize('ram, repo', [(64, 'Qwen3.8-27B'), (32, 'Qwen3.8-27B'), (16, 'Qwen3.5-9B'), (8, 'Qwen3.5-4B')])
+@pytest.mark.parametrize('ram, repo', [(64, 'Qwen4-35B-A3B'), (48, 'Qwen3.8-27B'), (32, 'Qwen3.8-27B'), (16, 'Qwen3.5-9B'), (8, 'Qwen3.5-4B')])
 def test_apple_silicon_uses_its_unified_memory(ram, repo):
     got, why = hardware.recommended_model(ram_gib=ram, unified=True)
     assert got == f'lmstudio-community/{repo}-GGUF', (ram, got)
@@ -28,7 +28,7 @@ def test_the_dialog_starts_on_the_recommended_model_and_its_q4_k_m(monkeypatch):
                         lambda: ('lmstudio-community/Qwen3.8-27B-GGUF', 'Qwen3.8 27B (this computer: 24 GB)'))
     dialog = library.LibraryDialog(config=object())
     repos = [dialog.repositories.itemText(i) for i in range(dialog.repositories.count())]
-    assert repos[0] == 'lmstudio-community/Qwen3.8-27B-GGUF' and len(repos) == 3
+    assert repos[0] == 'lmstudio-community/Qwen4-35B-A3B-GGUF' and len(repos) == 4
     assert dialog.repositories.currentText() == 'lmstudio-community/Qwen3.8-27B-GGUF'
     assert dialog.query.text() == 'Qwen3.8-27B-GGUF' and '24 GB' in dialog.recommendation.text()
     files = [{'name': n, 'size': 2**30} for n in ('m-Q8_0.gguf', 'm-Q4_K_M.gguf', 'm-Q6_K.gguf')]

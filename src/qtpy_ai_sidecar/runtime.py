@@ -147,8 +147,15 @@ class OwnedLlama:
         log_path = folder / 'llama-server.log'
         self.log = log_path.open('w', encoding='utf-8')
         command = [str(executable), '-m', str(model), '--host', '127.0.0.1', '--port', str(port),
-                   '--api-key', self.key, '--jinja', '-c', str(self.config.context_tokens),
-                   '-np', '1', '-ngl', str(0 if settings.get('force_cpu') else settings.get('gpu_layers', 99))]
+                   '--api-key', self.key, '--jinja', '-c', str(self.config.context_tokens), '-np', '1']
+        layers = 0 if settings.get('force_cpu') else settings.get('gpu_layers', 99)
+        from .discover import fits_by_itself
+        # "all on the graphics card" (99): a llama.cpp that fits the model by itself is left to
+        # do it, as it does only when -ngl is not given; a model larger than the graphics memory
+        # then keeps part of it in the system memory (Qwen4 35B-A3B, 36 GB on 24 GB, 2026-12-04:
+        # -ngl 99 filled the card to 23.8 GB; by itself 22.7 GB and faster, 57 vs 34 words/s)
+        if layers != 99 or not fits_by_itself(executable):
+            command += ['-ngl', str(layers)]
         if settings.get('force_cpu'):
             command += ['--device', 'none', '--no-op-offload', '--no-kv-offload']
         projector = vision_projector(settings)
@@ -208,7 +215,11 @@ class OwnedLlama:
         elif 'out of memory' in low or 'failed to allocate' in low or 'cudamalloc' in low:
             why = ('The model does not fit in the graphics memory. Close other programs using it (LM Studio, '
                    'games), or choose a smaller model.')
-        elif 'unknown model architecture' in low or 'failed to load model' in low:
+        elif any(m in line.lower() for line in lines for m in ('unknown model architecture', 'unknown pre-tokenizer')):
+            # said a few lines before the end (2026-12-04: the last ones were "exiting due to model loading error")
+            why = ('This llama.cpp is too old for this model. Set the model up again with the Model button: '
+                   'it offers to download a newer llama.cpp.')
+        elif 'failed to load model' in low:
             why = 'This llama.cpp cannot read this model (too old for it, or not a supported model).'
         else:
             why = 'llama.cpp stopped while loading the model.'
