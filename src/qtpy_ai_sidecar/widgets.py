@@ -1505,6 +1505,8 @@ class AssistantDock(QDockWidget):
         self.clear_choices()
         self.update_connection_label()
         self.add_message('assistant', 'Connection updated. Working context starts fresh; earlier conversation remains in its local log.')
+        if self.isVisible():                 # a newly chosen local model loads now
+            self.preload_model()
 
     def choose_model(self):
         """On this computer -> the local model window; online -> the provider and API key window."""
@@ -1644,6 +1646,17 @@ class AssistantDock(QDockWidget):
         except Exception as exc:          # never lose the export over a screenshot
             self.engine.journal.record('screenshot_failed', str(exc))
         return shots
+
+    def preload_model(self):
+        """The local model starts loading when the chat is shown, not at the first message
+        (user 2026-12-04: "the first request slow down is painful": 40-75 s for Qwen4)."""
+        preload = getattr(self.engine.backend, 'preload', None)
+        if preload and not self.closed:
+            preload()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.preload_model()
 
     def shutdown(self):
         self.closed = True

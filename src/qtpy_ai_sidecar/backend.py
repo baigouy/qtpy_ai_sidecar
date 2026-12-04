@@ -462,6 +462,11 @@ class ModelClient:
                 except asyncio.CancelledError:
                     pass
 
+    def preload(self):
+        """Start loading the local model (if one is set up) before the first message."""
+        if self.runtime and self.config.provider == 'local':
+            self.runtime.preload()
+
     def close(self):
         if self.runtime:
             self.runtime.stop()

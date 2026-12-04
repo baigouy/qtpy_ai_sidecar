@@ -253,3 +253,76 @@ def test_a_too_old_llama_cpp_says_so_and_what_to_do(tmp_path):
     reason = llama.exit_reason(log)
     llama.log.close()
     assert reason.startswith('This llama.cpp is too old for this model') and 'Model button' in reason
+
+
+def test_the_model_loads_before_the_first_message_and_is_loaded_once(monkeypatch, tmp_path):
+    """User 2026-12-04: "the first request slow down is painful" (Qwen4: 40-75 s of loading,
+    started only when the message was sent). It now loads when the chat is shown; a message sent
+    meanwhile waits for that load instead of starting a second llama-server."""
+    import qtpy_ai_sidecar.runtime as module
+    started, health = [], {'calls': 0}
+
+    class Process:
+        def __init__(self, command, **kwargs):
+            started.append(command)
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, **kwargs):
+            pass
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, url, **kwargs):
+            if url.endswith('/health'):
+                health['calls'] += 1
+                ready = health['calls'] > 6           # about 3 s of "loading"
+                return type('Response', (), {'status_code': 200 if ready else 503})()
+            return type('Response', (), {'status_code': 200, 'json': lambda self: {}})()
+
+    monkeypatch.setattr(module.subprocess, 'Popen', Process)
+    monkeypatch.setattr(module.httpx, 'AsyncClient', Client)
+    monkeypatch.setattr(module, 'tie_to_this_process', lambda process: None)
+    exe, model = tmp_path / 'llama-server.exe', _gguf(tmp_path / 'm.gguf')
+    exe.write_bytes(b'MZ')
+    llama = OwnedLlama(Config(state_dir=str(tmp_path / 'state'), runtime={'executable': str(exe), 'model': str(model)}))
+    OwnedLlama(Config(state_dir=str(tmp_path / 'other'), runtime={})).preload()     # nothing set up: nothing loads
+    llama.preload()
+    llama.preload()                                                       # already loading
+    seen = []
+    url, key = asyncio.run(llama.ensure(threading.Event(), lambda kind, text: seen.append(text)))
+    assert len(started) == 1 and url and 'Loading local model…' in seen
+    llama.preload()                                                       # loaded: nothing to do
+    assert len(started) == 1
+    llama.stop()
+
+
+def test_showing_the_chat_starts_loading_the_local_model(tmp_path):
+    import os
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from qtpy.QtWidgets import QApplication
+    from qtpy_ai_sidecar.widgets import AssistantDock
+    QApplication.instance() or QApplication([])
+    dock = AssistantDock(Config(application='Demo', state_dir=str(tmp_path)))
+    calls = []
+    dock.engine.backend.preload = lambda: calls.append('preload')
+    try:
+        dock.show()
+        assert calls == ['preload']
+    finally:
+        dock.shutdown()
+        dock.close()
+        dock.deleteLater()
+        QApplication.processEvents()

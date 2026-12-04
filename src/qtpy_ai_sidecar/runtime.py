@@ -6,6 +6,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 import httpx
 
@@ -114,6 +115,27 @@ class OwnedLlama:
         self.url = None
         self.key = secrets.token_urlsafe(32)
         self.reasoning_control = None   # 'toggle', 'strength' or None, read from the loaded chat template
+        self.preloading = None          # the thread loading the model before the first message
+
+    def preload(self):
+        """Load the model now, in the background, so the first message does not wait for it
+        (user 2026-12-04: "the first request slow down is painful"; Qwen4 35B-A3B took 40-75 s
+        to load, then read its first prompts at full speed). A message sent meanwhile waits
+        for this load (ensure). Errors are left for that message to report."""
+        if self.preloading and self.preloading.is_alive() or self.process and self.process.poll() is None:
+            return
+        settings = self.config.runtime
+        if not (settings.get('model') and settings.get('executable')):
+            return
+
+        def load():
+            try:
+                asyncio.run(self.ensure(threading.Event(), lambda *args: None))
+            except BaseException:
+                pass
+
+        self.preloading = threading.Thread(target=load, daemon=True, name='preload local model')
+        self.preloading.start()
 
     async def _read_template(self, client):
         try:
@@ -129,6 +151,12 @@ class OwnedLlama:
         return protocol == 'qwen_xml' or (protocol == 'auto' and 'qwen3.5' in named.lower())
 
     async def ensure(self, cancel, emit):
+        loading = self.preloading
+        while loading and loading.is_alive() and loading is not threading.current_thread():
+            if cancel.is_set():
+                raise InterruptedError('Model loading stopped')
+            emit('status', 'Loading local model…')          # started when the chat opened
+            await asyncio.sleep(.2)
         if self.process and self.process.poll() is None:
             return self.url, self.key
         self.stop()
