@@ -25,6 +25,9 @@ def main():
         elif kind == 'litsearch':
             from .adapters.litsearch import LitsearchAdapter
             adapter = LitsearchAdapter(config.adapter['descriptor'])
+        elif kind == 'dudemail':
+            from .adapters.dudemail import DudeMailAdapter
+            adapter = DudeMailAdapter(config.adapter['descriptor'])
         else:
             parser.error('Unknown adapter; embed the widget to supply a custom adapter')
     from qtpy.QtWidgets import QApplication, QMainWindow

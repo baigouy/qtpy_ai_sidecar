@@ -120,6 +120,21 @@ It follows the PyFigures pattern: the GUI serves an authenticated loopback bridg
 
 Twenty-two tools, one per task, passed to the model directly (up to 24 are; more go behind a search step). litsearch has no undo, so no Undo/Redo controls are shown; `manage_watch` runs and `library` indexing start background jobs that the state reports when they finish. The provider and model are this panel's own connection settings for "litsearch" (first-run preset: Mistral AI API, `mistral-large-4`); keys stay in the OS vault, and litsearch's NCBI key stays in litsearch's own settings, never in the chat. The standalone window can also connect to a running litsearch with `{"adapter": {"type": "litsearch", "descriptor": "~/.litsearch/sidecar/connection.json"}}` and the same MCP server in its config.
 
+## DudeMail
+
+DudeMail (a desktop mail client) docks this panel the same way: with both packages and `mcp` installed in one environment, **View > Chat assistant** (Ctrl+Shift+A) appears; without them the entry is absent and DudeMail works as before. Mail is private, so the first-run preset is the model **on this computer** (Qwen4 35B-A3B Q4_K_M through a CUDA llama.cpp build, 64k context; no online preset). An online provider can still be chosen in the panel, which then says that mail content leaves the computer.
+
+DudeMail's existing MCP server runs in `--live` mode (`python -m dudemail.mcp_server --live`): it reads mail in its own process and forwards what changes the window, or needs the user's click, to DudeMail's authenticated loopback bridge (`~/.dudemail/sidecar/connection.json`). `DudeMailAdapter` (`adapters/dudemail.py`) gives the model the window's state before each message: the time and the snooze / send-later presets already resolved, the accounts, the view, and the open mail's text marked as data from its sender, so "summarize this mail" needs no tool call.
+
+| Tool | Changes |
+|---|---|
+| `list_accounts`, `list_folders`, `list_messages`, `search_messages`, `read_message`, `list_events`, `list_snoozed`, `list_outbox` | nothing (read-only) |
+| `snooze_conversation`, `unsnooze_conversation`, `create_event`, `edit_event`, `unschedule_mail` | the mailbox / agenda; **Undo / Redo** under the answer |
+| `mark_read`, `create_draft`, `save_attachment`, `sync` | read state, a draft, a file, new mail (as before) |
+| `send_mail`, `reply_to_invitation`, `send_invitation`, `delete_event`, `suggest_event` | only after the user's click in DudeMail's window (Send / Edit / Cancel; Send answer; Delete; Save) |
+
+Twenty-one tools, all passed directly. A confirmation not answered within about 165 s is reported to the model as pending; the user's later decision comes with their next message.
+
 ## Optional embeddings
 
 **Tools icon > Embeddings (optional)…** chooses a text-embeddings source for the applications that need one (litsearch indexes and searches PDFs with it; PyFigures searches folders of images with it). Off by default; the chat never uses it, and it adds no dependency (`embeddings.py`, `embeddings_dialog.py`, loaded only when used). The choice is shared by every application using the sidecar (`embeddings.json` beside `providers.json`):
