@@ -131,7 +131,7 @@ DudeMail's existing MCP server runs in `--live` mode (`python -m dudemail.mcp_se
 | `list_accounts`, `list_folders`, `list_messages`, `search_messages`, `read_message`, `list_events`, `list_snoozed`, `list_outbox` | nothing (read-only) |
 | `snooze_conversation`, `unsnooze_conversation`, `create_event`, `edit_event`, `unschedule_mail` | the mailbox / agenda; **Undo / Redo** under the answer |
 | `mark_read`, `create_draft`, `save_attachment`, `sync` | read state, a draft, a file, new mail (as before) |
-| `send_mail`, `reply_to_invitation`, `send_invitation`, `delete_event`, `suggest_event` | only after the user's click in DudeMail's window (Send / Edit / Cancel; Send answer; Delete; Save) |
+| `send_mail`, `delete_messages`, `reply_to_invitation`, `send_invitation`, `delete_event`, `suggest_event` | only after the user's click in DudeMail's window (Send / Edit / Cancel; Move to Trash, with every mail listed, never a permanent delete; Send answer; Delete; Save) |
 
 Twenty-one tools, all passed directly. A confirmation not answered within about 165 s is reported to the model as pending; the user's later decision comes with their next message.
 

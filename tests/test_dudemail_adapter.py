@@ -10,7 +10,7 @@ from qtpy_ai_sidecar.adapters import dudemail as D
 
 STATE = {'now': 'Monday 07 December 2026, 10:30 (CET)', 'times': {'tomorrow morning': 'Tue 08 Dec, 08:00'},
          'view': {'showing': 'Inbox', 'account': 'all accounts'}, 'snoozed': 2, 'outbox': 0,
-         'open_conversation': {'conversation': 7, 'shown_message': {'text': 'Samples ready'}},
+         'open_conversation': {'message_id': 7, 'shown_message': {'text': 'Samples ready'}},
          'confirmations_open': []}
 
 
