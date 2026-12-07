@@ -941,10 +941,11 @@ class AssistantDock(QDockWidget):
             self.last_assistant = value
             self.last_assistant_layout = self.add_message('assistant', value)
         elif (kind == 'action' and value and not action_is_silent(value)
-              and getattr(self, 'last_assistant_layout', None) is not None):
+              and (self._action_host(value) or getattr(self, 'last_assistant_layout', None)) is not None):
             # a small red Undo under the answer it belongs to, not a bubble of its own
-            # ("Document action: applied" took a full bubble and broke the flow, the user)
-            self.add_action_buttons(self.last_assistant_layout, value)
+            # ("Document action: applied" took a full bubble and broke the flow, the user);
+            # an Undo / Redo click's new button stays under that same answer, not the latest
+            self.add_action_buttons(self._action_host(value) or self.last_assistant_layout, value)
         elif kind == 'action' and value and not action_is_silent(value):
             layout = self.add_message('assistant', 'Document action: ' + value.get('status', 'recorded'))
             for action in value.get('controls', []):
@@ -983,11 +984,20 @@ class AssistantDock(QDockWidget):
     ACTION_LABELS = {'undo': ('Undo', 'mdi.undo-variant', 'Undo the changes of this answer'),
                      'redo': ('Redo', 'mdi.redo-variant', 'Redo the changes of this answer')}
 
+    def _action_host(self, value):
+        """The answer whose Undo / Redo produced *value* (same record id), if any."""
+        ident = value.get('id') if isinstance(value, dict) else None
+        return getattr(self, '_action_hosts', {}).get(ident) if ident is not None else None
+
     def add_action_buttons(self, host, value):
         """Compact buttons (Undo in red) at the bottom of the answer *host*."""
         controls = value.get('controls') or []
         if not controls:
             return None
+        if value.get('id') is not None:
+            if not hasattr(self, '_action_hosts'):
+                self._action_hosts = {}
+            self._action_hosts[value.get('id')] = host
         box = QFrame()
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 2, 0, 0)
@@ -1010,6 +1020,8 @@ class AssistantDock(QDockWidget):
                             f'QToolButton:hover {{ background: {"#fdecea" if red else "#f3ece6"}; }}')
 
             def clicked(_checked=False, a=action, ident=value.get('id')):
+                if self.busy:                    # run() would refuse it: keep the button
+                    return
                 box.hide()                       # done: the next state brings its own button
                 self.host_control(a, ident)
             b.clicked.connect(clicked)

@@ -95,3 +95,28 @@ def test_undo_is_a_small_red_button_under_the_answer(tmp_path):
     assert calls == [('undo', 'x1')] and not undo[0].isVisible()
     dock.receive('action', {'id': 'x2', 'status': 'no_change'})     # nothing shown
     assert dock.messages.count() == before + 1
+    dock.shutdown()
+    dock.close()
+
+
+def test_redo_stays_under_the_answer_that_was_undone(tmp_path):
+    """DudeMail live test, 2026-12-07: undoing an earlier answer put its Redo
+    under the latest answer, as if that one had been undone."""
+    from qtpy.QtWidgets import QToolButton
+    app = QApplication.instance() or QApplication([])
+    dock = AssistantDock(Config(application='Demo', state_dir=str(tmp_path)))
+    dock.show()
+
+    def labels(layout):
+        return [b.text() for i in range(layout.count()) if layout.itemAt(i).widget() is not None
+                for b in layout.itemAt(i).widget().findChildren(QToolButton)
+                if b.text() in ('Undo', 'Redo')]
+    dock.receive('assistant', 'Moved the meeting.')
+    dock.receive('action', {'id': 'move', 'status': 'applied', 'controls': ['undo']})
+    first = dock.last_assistant_layout
+    dock.receive('assistant', 'Deleted it.')
+    latest = dock.last_assistant_layout
+    dock.receive('action', {'id': 'move', 'status': 'undone', 'controls': ['redo']})
+    assert 'Redo' in labels(first) and labels(latest) == []
+    dock.shutdown()
+    dock.close()
