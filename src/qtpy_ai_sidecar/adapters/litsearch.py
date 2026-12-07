@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 # The tools litsearch's MCP server offers, by what they change.
-READ_ONLY_TOOLS = frozenset({'inspect_litsearch', 'read_paper', 'show_figure', 'get_evidence',
+READ_ONLY_TOOLS = frozenset({'inspect_litsearch', 'read_paper', 'read_whole_pdf', 'show_figure', 'get_evidence',
                              'review_material', 'list_watches', 'list_notes', 'check_papers'})
 # change what the GUI shows (results, selection, summary) or open a page, never the user's files
 VIEW_TOOLS = frozenset({'search_local', 'search_external', 'show_paper', 'set_summary', 'restore_view',

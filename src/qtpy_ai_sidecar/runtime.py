@@ -85,7 +85,23 @@ def reasoning_control(template):
     return None
 
 
-def vision_projector(settings):
+# Past this context a local model is reading whole documents: the KV cache goes to q8_0 (half
+# the memory) and the image projector is left out (Qwen4 35B-A3B at 327,680 tokens used 22.7 of
+# 24 GB with both choices, 2026-12-07; its projector is another 0.9 GB)
+LONG_CONTEXT = 131072
+KV_CACHE_TYPES = ('f16', 'q8_0', 'q4_0')
+
+
+def kv_cache_type(settings, context_tokens):
+    """settings['cache_type']: one of KV_CACHE_TYPES, else ('auto', the default) q8_0 past
+    LONG_CONTEXT and llama.cpp's own below it (None)."""
+    choice = settings.get('cache_type', 'auto')
+    if choice in KV_CACHE_TYPES:
+        return choice
+    return 'q8_0' if context_tokens > LONG_CONTEXT else None
+
+
+def vision_projector(settings, context_tokens=0):
     """The multimodal projector the owned llama-server loads so the model sees
     images: settings['mmproj'] when it names a file, none when it is '' / False /
     'off', else ('auto', the default) an mmproj*.gguf next to the model, as LM
@@ -97,6 +113,8 @@ def vision_projector(settings):
     if choice != 'auto':
         path = Path(choice)
         return path if path.is_file() else None
+    if context_tokens > LONG_CONTEXT:      # 'auto': the graphics memory goes to the context
+        return None
     model = Path(settings.get('model') or '')
     if not model.name:
         return None
@@ -186,7 +204,10 @@ class OwnedLlama:
             command += ['-ngl', str(layers)]
         if settings.get('force_cpu'):
             command += ['--device', 'none', '--no-op-offload', '--no-kv-offload']
-        projector = vision_projector(settings)
+        cache_type = kv_cache_type(settings, self.config.context_tokens)
+        if cache_type:
+            command += ['-ctk', cache_type, '-ctv', cache_type]
+        projector = vision_projector(settings, self.config.context_tokens)
         if projector is not None:            # the model can see the previews tools return
             command += ['--mmproj', str(projector)]
             if settings.get('force_cpu'):

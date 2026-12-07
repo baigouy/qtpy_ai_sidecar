@@ -64,7 +64,7 @@ def detect(config):
         return mode == 'on'                # 'text' / 'none' (and the old 'off'): never
     if getattr(config, 'runtime', None):
         from .runtime import vision_projector
-        return vision_projector(config.runtime) is not None
+        return vision_projector(config.runtime, config.context_tokens) is not None
     if urlsplit(config.base_url).hostname in ('127.0.0.1', 'localhost', '::1'):
         return bool(_lm_studio_reports_vision(config.base_url, config.model))
     if getattr(config, 'provider', '') in KNOWN_VISION_MODELS:

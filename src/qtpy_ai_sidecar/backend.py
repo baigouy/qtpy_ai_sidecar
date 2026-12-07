@@ -152,6 +152,13 @@ def _with_note(message, note):
     return dict(message, content=(content or '') + '\n\n' + HOST_NOTE + note)
 
 
+def reading_allowance(messages):
+    """Extra seconds for a local model to read a long prompt before it answers: nothing for an
+    ordinary chat, ~12 min for a 500-page document at a slow 500 tokens/s (measured 825)."""
+    tokens = len(json.dumps(messages, ensure_ascii=False)) // 3
+    return max(0, tokens - 32768) // 500
+
+
 def cache_friendly(messages):
     """One leading system message, as local chat templates require, WITHOUT changing the
     start of the prompt from one request to the next: llama.cpp reuses the part of the
@@ -336,7 +343,9 @@ class ModelClient:
                     'tool_argument_characters': 0}
         async def generate():
             text, reasoning, calls, finish, usage = '', '', {}, None, {}
-            timeout = httpx.Timeout(connect=15, read=180, write=30, pool=15)
+            # this computer's model sends nothing while it reads a long prompt
+            read = max(180, deadline) if self.runtime else 180
+            timeout = httpx.Timeout(connect=15, read=read, write=30, pool=15)
             async with httpx.AsyncClient(timeout=timeout) as client:
               for attempt in range(SERVER_RETRIES + 1):
                 async with connect_stream(client, base_url.rstrip('/') + '/chat/completions',
@@ -434,6 +443,9 @@ class ModelClient:
             return message, with_cached_tokens(usage)
         started = time.monotonic()
         timeout = min(self.config.generation_timeout_seconds, getattr(self.config, "response_timeout_s", 30)) if final_only else self.config.generation_timeout_seconds
+        if self.runtime and not final_only:
+            timeout += reading_allowance(transport)
+        deadline = timeout
         task = asyncio.create_task(generate())
         try:
             while not task.done():
