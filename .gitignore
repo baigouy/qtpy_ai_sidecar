@@ -13,6 +13,11 @@ runtime/
 *.local.json
 chats/
 
+# PyFigures documents saved by chat/benchmark runs (a .pyf with its .files/ and .history/ folders)
+*.pyf
+*.files/
+*.history/
+
 # local development notes and validation runs; only the two oracles the tests import are kept
 CLAUDE_*.md
 validation/*
