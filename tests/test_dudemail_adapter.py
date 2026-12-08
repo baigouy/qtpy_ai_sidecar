@@ -9,7 +9,7 @@ import pytest
 from qtpy_ai_sidecar.adapters import dudemail as D
 
 STATE = {'now': 'Monday 07 December 2026, 10:30 (CET)', 'times': {'tomorrow morning': 'Tue 08 Dec, 08:00'},
-         'view': {'showing': 'Inbox', 'account': 'all accounts'}, 'snoozed': 2, 'outbox': 0,
+         'view': {'showing': 'Inbox', 'account': 'all accounts'}, 'priority': 2, 'outbox': 0,
          'open_conversation': {'message_id': 7, 'shown_message': {'text': 'Samples ready'}},
          'confirmations_open': []}
 
@@ -54,7 +54,7 @@ def test_context_and_turn_controls(bridge):
     descriptor, seen = bridge
     adapter = D.DudeMailAdapter(descriptor)
     assert adapter.context()['open_conversation']['shown_message']['text'] == 'Samples ready'
-    adapter.begin('snooze it')
+    adapter.begin('put it on my priority list')
     assert adapter.finish()['controls'] == ['undo']
     assert [s['operation'] for s in seen] == ['inspect', 'begin', 'finish']
     with pytest.raises(RuntimeError, match='Nothing to undo'):
@@ -65,7 +65,10 @@ def test_tool_classes():
     adapter = D.DudeMailAdapter('unused.json')
     assert adapter.is_read_only_call('read_message', {}) is True
     assert adapter.is_read_only_call('send_mail', {}) is False
-    assert adapter.is_read_only_call('snooze_conversation', {}) is False
+    assert adapter.is_read_only_call('add_to_priority', {}) is False
+    assert adapter.is_read_only_call('list_priority', {}) is True
+    assert adapter.is_read_only_call('delete_messages', {}) is False   # was unknown (None)
+    assert adapter.is_read_only_call('snooze_conversation', {}) is None   # gone 2026-12-08
     assert adapter.is_read_only_call('another_servers_tool', {}) is None
 
 

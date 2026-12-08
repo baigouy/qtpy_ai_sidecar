@@ -6,7 +6,7 @@ MCP server (python -m dudemail.mcp_server --live) reads mail itself and
 forwards what changes the window to that bridge; this adapter gives the
 model the window's state before each message (the open mail included, so
 "summarize this mail" needs no tool call) and drives the Undo/Redo buttons
-of each chat message (snoozes, agenda events, the send-later queue).
+of each chat message (the priority list, agenda events, the send-later queue).
 
 Sending mail, answering or sending invitations and deleting events are not
 undoable: DudeMail asks the user first, in its own window. No DudeMail
@@ -20,13 +20,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 READ_ONLY_TOOLS = frozenset({'list_accounts', 'list_folders', 'list_messages', 'search_messages',
-                             'read_message', 'list_events', 'list_snoozed', 'list_outbox'})
+                             'read_message', 'list_events', 'list_priority', 'list_outbox'})
 # undoable from the chat message's Undo button
-UNDOABLE_TOOLS = frozenset({'snooze_conversation', 'unsnooze_conversation', 'unschedule_mail',
+UNDOABLE_TOOLS = frozenset({'add_to_priority', 'remove_from_priority', 'unschedule_mail',
                             'create_event', 'edit_event'})
 # the user's click in DudeMail decides; nothing to undo from the chat
-CONFIRMED_TOOLS = frozenset({'send_mail', 'delete_event', 'suggest_event', 'reply_to_invitation',
-                             'send_invitation'})
+CONFIRMED_TOOLS = frozenset({'send_mail', 'delete_messages', 'delete_event', 'suggest_event',
+                             'reply_to_invitation', 'send_invitation'})
 OTHER_TOOLS = frozenset({'save_attachment', 'sync', 'mark_read', 'create_draft'})
 TOOLS = READ_ONLY_TOOLS | UNDOABLE_TOOLS | CONFIRMED_TOOLS | OTHER_TOOLS
 
@@ -59,7 +59,7 @@ class DudeMailAdapter:
 
     def read_cache_epoch(self):
         state = self.request('inspect')
-        value = {k: state.get(k) for k in ('view', 'search', 'snoozed', 'outbox', 'open_conversation',
+        value = {k: state.get(k) for k in ('view', 'search', 'priority', 'outbox', 'open_conversation',
                                           'confirmations_open')}
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -83,9 +83,10 @@ class DudeMailAdapter:
             'the user asks to send. '
             'AGENDA FROM A MAIL: read the mail, then suggest_event with the title, local start (and end '
             'if the mail gives it), place and a one-line note; the user checks it and saves it. '
-            'SNOOZE: snooze_conversation(message_id, until) with a preset name or a local time; '
-            'list_snoozed, unsnooze_conversation. Undoable changes (snooze, create_event, edit_event, '
-            'unschedule_mail) get an Undo button under your answer. '
+            'PRIORITY LIST (mail to deal with first, on top of the inbox until taken off; there is no '
+            'snooze): add_to_priority(message_id), remove_from_priority, list_priority. Undoable '
+            'changes (priority list, create_event, edit_event, unschedule_mail) get an Undo button '
+            'under your answer. '
             'decided_since_last_message lists confirmations the user answered after a tool said PENDING.')
 
     def begin(self, text):

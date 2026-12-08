@@ -124,12 +124,12 @@ Twenty-two tools, one per task, passed to the model directly (up to 24 are; more
 
 DudeMail (a desktop mail client) docks this panel the same way: with both packages and `mcp` installed in one environment, **View > Chat assistant** (Ctrl+Shift+A) appears; without them the entry is absent and DudeMail works as before. Mail is private, so the first-run preset is the model **on this computer** (Qwen4 35B-A3B Q4_K_M through a CUDA llama.cpp build, 64k context; no online preset). An online provider can still be chosen in the panel, which then says that mail content leaves the computer.
 
-DudeMail's existing MCP server runs in `--live` mode (`python -m dudemail.mcp_server --live`): it reads mail in its own process and forwards what changes the window, or needs the user's click, to DudeMail's authenticated loopback bridge (`~/.dudemail/sidecar/connection.json`). `DudeMailAdapter` (`adapters/dudemail.py`) gives the model the window's state before each message: the time and the snooze / send-later presets already resolved, the accounts, the view, and the open mail's text marked as data from its sender, so "summarize this mail" needs no tool call.
+DudeMail's existing MCP server runs in `--live` mode (`python -m dudemail.mcp_server --live`): it reads mail in its own process and forwards what changes the window, or needs the user's click, to DudeMail's authenticated loopback bridge (`~/.dudemail/sidecar/connection.json`). `DudeMailAdapter` (`adapters/dudemail.py`) gives the model the window's state before each message: the time and the send-later presets already resolved, the accounts, the view, and the open mail's text marked as data from its sender, so "summarize this mail" needs no tool call.
 
 | Tool | Changes |
 |---|---|
-| `list_accounts`, `list_folders`, `list_messages`, `search_messages`, `read_message`, `list_events`, `list_snoozed`, `list_outbox` | nothing (read-only) |
-| `snooze_conversation`, `unsnooze_conversation`, `create_event`, `edit_event`, `unschedule_mail` | the mailbox / agenda; **Undo / Redo** under the answer |
+| `list_accounts`, `list_folders`, `list_messages`, `search_messages`, `read_message`, `list_events`, `list_priority`, `list_outbox` | nothing (read-only) |
+| `add_to_priority`, `remove_from_priority`, `create_event`, `edit_event`, `unschedule_mail` | the mailbox / agenda; **Undo / Redo** under the answer |
 | `mark_read`, `create_draft`, `save_attachment`, `sync` | read state, a draft, a file, new mail (as before) |
 | `send_mail`, `delete_messages`, `reply_to_invitation`, `send_invitation`, `delete_event`, `suggest_event` | only after the user's click in DudeMail's window (Send / Edit / Cancel; Move to Trash, with every mail listed, never a permanent delete; Send answer; Delete; Save) |
 
