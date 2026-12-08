@@ -953,7 +953,17 @@ class AssistantDock(QDockWidget):
     def choose(self, text):
         if self.busy:
             return
-        self.input.setPlainText(text)
+        # inserted at the cursor (or over the selection), never over what was typed:
+        # a click in litsearch wiped the user's half-written message (user, 2026-12-08)
+        cursor = self.input.textCursor()
+        before = self.input.toPlainText()[:cursor.selectionStart()]
+        after = self.input.toPlainText()[cursor.selectionEnd():]
+        if before and not before[-1].isspace():
+            text = ' ' + text
+        if after and not after[0].isspace():
+            text = text + ' '
+        cursor.insertText(text)
+        self.input.setTextCursor(cursor)
         self.input.setFocus()
         self.clear_choices()
 

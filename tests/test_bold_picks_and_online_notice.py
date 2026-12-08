@@ -37,6 +37,18 @@ def test_clicking_bold_text_puts_it_in_the_message_box(tmp_path):
     assert not any(a[2] for a in anchors) and all('message box' in a[3] for a in anchors)
     browser.anchorClicked.emit(QUrl(anchors[1][1]))
     assert dock.input.toPlainText() == '2-2-2-3'
+    # what was typed stays: the click goes in at the cursor (user, 2026-12-08)
+    dock.input.setPlainText('Use  for every panel')
+    cursor = dock.input.textCursor()
+    cursor.setPosition(4)
+    dock.input.setTextCursor(cursor)
+    browser.anchorClicked.emit(QUrl(anchors[0][1]))
+    assert dock.input.toPlainText() == 'Use 3-2-2-2 for every panel'
+    assert dock.input.textCursor().position() == len('Use 3-2-2-2')
+    cursor.setPosition(len(dock.input.toPlainText()))
+    dock.input.setTextCursor(cursor)
+    browser.anchorClicked.emit(QUrl(anchors[1][1]))
+    assert dock.input.toPlainText() == 'Use 3-2-2-2 for every panel 2-2-2-3'
     browser.anchorClicked.emit(QUrl('file:///C:/nowhere'))         # never navigates or crashes
     assert 'Which split?' in browser.toPlainText()
     user = dock.add_message('user', 'I said **this**').itemAt(1).widget()
