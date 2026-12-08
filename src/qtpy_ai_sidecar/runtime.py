@@ -134,6 +134,7 @@ class OwnedLlama:
         self.key = secrets.token_urlsafe(32)
         self.reasoning_control = None   # 'toggle', 'strength' or None, read from the loaded chat template
         self.preloading = None          # the thread loading the model before the first message
+        self.preload_cancel = threading.Event()
 
     def preload(self):
         """Load the model now, in the background, so the first message does not wait for it
@@ -146,9 +147,11 @@ class OwnedLlama:
         if not (settings.get('model') and settings.get('executable')):
             return
 
+        self.preload_cancel = cancel = threading.Event()
+
         def load():
             try:
-                asyncio.run(self.ensure(threading.Event(), lambda *args: None))
+                asyncio.run(self.ensure(cancel, lambda *args: None))
             except BaseException:
                 pass
 
@@ -274,6 +277,13 @@ class OwnedLlama:
             why = 'llama.cpp stopped while loading the model.'
         return (why + (f' Last message: {tail}' if tail else '') + f' Full log: {log_path}. '
                 'Choose another model or set it up again with the Model button, or use an online service.')
+
+    def unload(self):
+        """Free the graphics memory now; the next preload or message loads the model again
+        (user 2026-12-07: a hidden chat kept the GPU busy while only reading mail). A load
+        still in progress is stopped too: it ends itself at its next check."""
+        self.preload_cancel.set()
+        self.stop()
 
     def stop(self):
         if self.process and self.process.poll() is None:

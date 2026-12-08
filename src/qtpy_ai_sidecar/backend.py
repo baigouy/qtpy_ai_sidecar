@@ -479,6 +479,11 @@ class ModelClient:
         if self.runtime and self.config.provider == 'local':
             self.runtime.preload()
 
+    def unload(self):
+        """Stop the local model to free the GPU; it loads again when needed."""
+        if self.runtime:
+            self.runtime.unload()
+
     def close(self):
         if self.runtime:
             self.runtime.stop()

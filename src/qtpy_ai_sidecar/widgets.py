@@ -1670,6 +1670,15 @@ class AssistantDock(QDockWidget):
         super().showEvent(event)
         self.preload_model()
 
+    def free_model(self):
+        """The panel was closed: stop any answer and the local model, so the GPU is free;
+        the conversation stays and the model loads again when the panel shows
+        (showEvent preloads it). Nothing to free with an online provider."""
+        unload = getattr(self.engine.backend, 'unload', None)
+        if unload and not self.closed:
+            self.engine.cancel.set()
+            unload()
+
     def shutdown(self):
         self.closed = True
         self.engine.cancel.set()
