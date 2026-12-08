@@ -12,26 +12,23 @@ LOCAL_MODELS = [
     # keeps part of it in the system memory (its --fit), hence the RAM it needs below
     ('lmstudio-community/Qwen4-35B-A3B-GGUF',
      'Qwen4 35B-A3B: best and fastest, needs about 20 GB of graphics memory and 32 GB of system memory', 20),
-    # same suite 2026-12-08: 50/50, the only perfect score (Qwen3.8 27B, which it replaces: 48/50;
-    # Inkling 2 Mini 49/50; Flint 40B 46/50); a dense 28B, all in a 24 GB card with 64k context
-    ('lmstudio-community/Muse-Glimmer-30B-GGUF',
-     'Muse-Glimmer 30B: best results, needs about 20 GB of graphics memory', 20),
+    # kept by the user 2026-12-08 over Muse-Glimmer 30B (file-MCP suite 50/50 vs 48/50)
+    ('lmstudio-community/Qwen3.8-27B-GGUF', 'Qwen3.8 27B: best results, needs about 20 GB of graphics memory', 20),
     ('lmstudio-community/Qwen3.5-9B-GGUF', 'Qwen3.5 9B: single requests, about 8 GB of graphics memory', 8),
     ('lmstudio-community/Qwen3.5-4B-GGUF', 'Qwen3.5 4B: small graphics cards or no graphics card (slow)', 0),
 ]
 # a model no longer offered (repository -> the one that replaced it): one already on this computer
 # is still used in its replacement's place rather than downloading the replacement
-RETIRED = {'lmstudio-community/Qwen3.8-27B-GGUF': 'lmstudio-community/Muse-Glimmer-30B-GGUF'}
+RETIRED = {}
 # system memory a model also needs (GiB; total as the system reports it, so a "32 GB" computer
 # shows about 31); on Apple Silicon, the unified memory it needs instead of the graphics memory
 SYSTEM_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 28}
 UNIFIED_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 42}
 # what llama.cpp must know to read the model (GGUF general.architecture, tokenizer.ggml.pre):
 # checked before a model is downloaded, against the llama.cpp builds on this computer
-MODEL_NAMES = {'lmstudio-community/Qwen4-35B-A3B-GGUF': ('qwen4exp', 'qwen4'),
-               'lmstudio-community/Muse-Glimmer-30B-GGUF': ('muse-glimmer', 'llama4')}
+MODEL_NAMES = {'lmstudio-community/Qwen4-35B-A3B-GGUF': ('qwen4exp', 'qwen4')}
 # approximate download (Q4_K_M model + its vision projector), GB
-DOWNLOAD_GB = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 37, 'lmstudio-community/Muse-Glimmer-30B-GGUF': 19,
+DOWNLOAD_GB = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 37, 'lmstudio-community/Qwen3.8-27B-GGUF': 18,
                'lmstudio-community/Qwen3.5-9B-GGUF': 7, 'lmstudio-community/Qwen3.5-4B-GGUF': 3}
 
 

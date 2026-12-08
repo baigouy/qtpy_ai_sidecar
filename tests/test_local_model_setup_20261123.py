@@ -9,8 +9,7 @@ import pytest
 from qtpy_ai_sidecar import discover, downloads, hardware
 from qtpy_ai_sidecar.config import Config
 
-Q27 = 'lmstudio-community/Qwen3.8-27B-GGUF'          # retired 2026-12-08, still used when here
-MUSE = 'lmstudio-community/Muse-Glimmer-30B-GGUF'
+Q27 = 'lmstudio-community/Qwen3.8-27B-GGUF'
 Q9 = 'lmstudio-community/Qwen3.5-9B-GGUF'
 BACKENDS = Path('C:/u/.lmstudio/extensions/backends')
 
@@ -137,31 +136,29 @@ def test_nothing_found_without_download_says_so(tmp_path, monkeypatch):
         discover.setup(Config(application='Demo', state_dir=str(tmp_path / 'state')), download=False)
 
 
-def test_a_retired_model_already_here_stands_in_for_its_replacement(tmp_path):
-    """User 2026-12-08: Muse-Glimmer 30B replaced Qwen3.8 27B (file-MCP suite: 50/50 vs 48/50).
-    A Qwen3.8 already downloaded is still used, not a 19 GB download; Muse first when both."""
-    old, new = Path('m/Qwen3.8-27B-Q4_K_M.gguf'), Path('m/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf')
-    assert Q27 not in [repo for repo, _label, _need in hardware.LOCAL_MODELS]
-    assert discover.pick_model([old], MUSE) == old
-    assert discover.pick_model([old, new], MUSE) == new
-    assert discover.pick_model([old], Q27) == old                        # an old saved choice
+def test_a_retired_model_already_here_stands_in_for_its_replacement(monkeypatch):
+    """A model no longer offered (hardware.RETIRED) already downloaded is still used, not a new
+    download; its replacement first when both are here."""
+    old, new = Path('m/Old-27B-Q4_K_M.gguf'), Path('m/Qwen3.8-27B-Q4_K_M.gguf')
+    monkeypatch.setattr(hardware, 'RETIRED', {'x/Old-27B-GGUF': Q27})
+    assert discover.pick_model([old], Q27) == old
+    assert discover.pick_model([old, new], Q27) == new
+    assert discover.pick_model([old], 'x/Old-27B-GGUF') == old                 # an old saved choice
     assert discover.pick_model([old, Path('m/Qwen3.5-9B-Q4_K_M.gguf')], Q9).name == 'Qwen3.5-9B-Q4_K_M.gguf'
-    config = Config(application='Demo', state_dir=str(tmp_path))
-    discover.apply(config, tmp_path / new.name, tmp_path / 'llama-server.exe')
-    assert config.context_tokens == 65536                                # as it was tested
 
 
 def test_another_model_here_than_the_recommended_one_leaves_the_user_the_choice(tmp_path, monkeypatch):
-    """User 2026-12-08: "always leave the user the final word and choice". A Qwen3.8 here while
-    Muse is recommended: the plan says so, and the dialog asks: use it, or download Muse."""
+    """User 2026-12-08: "always leave the user the final word and choice". A 9B here while
+    Qwen3.8 27B is recommended: the plan says so, and the dialog asks: use it, or download it."""
     from qtpy.QtWidgets import QMessageBox
     from qtpy_ai_sidecar import library
-    _computer(monkeypatch, tmp_path)                       # Qwen3.8 here; 24 GB card, 16 GB RAM: Muse
+    _computer(monkeypatch, tmp_path, model=False)          # 24 GB card, 16 GB RAM: Qwen3.8 27B
+    _touch(tmp_path / 'lmstudio' / 'models' / 'lmstudio-community' / 'Qwen3.5-9B-GGUF' / 'Qwen3.5-9B-Q4_K_M.gguf')
     config = Config(application='Demo', state_dir=str(tmp_path / 'state'))
     p = discover.plan(config)
-    assert p['model'].name == 'Qwen3.8-27B-Q4_K_M.gguf' and p['better'] == MUSE and not p['download_model']
+    assert p['model'].name == 'Qwen3.5-9B-Q4_K_M.gguf' and p['better'] == Q27 and not p['download_model']
     fetched = discover.plan(config, fetch=True)
-    assert fetched['model'] is None and fetched['download_model'] == MUSE and not fetched['better']
+    assert fetched['model'] is None and fetched['download_model'] == Q27 and not fetched['better']
     plans, ran, texts, pick = [], [], [], ['Use ']
     monkeypatch.setattr(discover, 'plan', lambda config, model=None, name=None, say=None, fetch=False:
                         plans.append(fetch) or (fetched if fetch else p))
@@ -173,10 +170,10 @@ def test_another_model_here_than_the_recommended_one_leaves_the_user_the_choice(
     dialog = library.LibraryDialog(Config(application='Demo', state_dir=str(tmp_path / 'state')))
     _synchronous(dialog, monkeypatch)
     dialog.set_up_automatically()                          # keep the one here
-    assert 'Qwen3.8-27B-Q4_K_M is already on this computer' in texts[0] and 'about 19 GB' in texts[0]
+    assert 'Qwen3.5-9B-Q4_K_M is already on this computer' in texts[0] and 'about 18 GB' in texts[0]
     assert ran == [p] and plans == [False]
     pick[0] = 'Download '
-    dialog.set_up_automatically()                          # download Muse instead
+    dialog.set_up_automatically()                          # download the recommended one instead
     assert plans == [False, False, True] and ran == [p, fetched]
     pick[0] = 'nothing'
     dialog.set_up_automatically()                          # cancel: nothing used
@@ -185,18 +182,17 @@ def test_another_model_here_than_the_recommended_one_leaves_the_user_the_choice(
 
 
 def test_the_recommended_model_here_is_used_with_no_question(tmp_path, monkeypatch):
-    _computer(monkeypatch, tmp_path, gpu=8)                # 8 GB card: the 9B is recommended
-    _touch(tmp_path / 'lmstudio' / 'models' / 'lmstudio-community' / 'Qwen3.5-9B-GGUF' / 'Qwen3.5-9B-Q4_K_M.gguf')
+    _computer(monkeypatch, tmp_path)                       # Qwen3.8 here, and recommended
     p = discover.plan(Config(application='Demo', state_dir=str(tmp_path / 'state')))
-    assert p['model'].name == 'Qwen3.5-9B-Q4_K_M.gguf' and p['better'] is None
+    assert p['model'].name == 'Qwen3.8-27B-Q4_K_M.gguf' and p['better'] is None
 
 
 def test_nothing_found_downloads_the_recommended_model_and_llama_cpp(tmp_path, monkeypatch):
     _computer(monkeypatch, tmp_path, model=False, runtime=False)
     got = []
-    files = [{'repository': MUSE, 'revision': 'a' * 40, 'name': n, 'size': s, 'sha256': 'x'}
-             for n, s in (('Muse-Glimmer-30B-Q8_0.gguf', 30), ('Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf', 17),
-                          ('mmproj-Muse-Glimmer-30B-F16.gguf', 2), ('mmproj-Muse-Glimmer-30B-Q4_K_M.gguf', 1))]
+    files = [{'repository': Q27, 'revision': 'a' * 40, 'name': n, 'size': s, 'sha256': 'x'}
+             for n, s in (('Qwen3.8-27B-Q8_0.gguf', 28), ('Qwen3.8-27B-Q4_K_M.gguf', 17),
+                          ('mmproj-Qwen3.8-27B-F16.gguf', 2), ('mmproj-Qwen3.8-27B-BF16.gguf', 1))]
     monkeypatch.setattr(downloads, 'model_files', lambda repo: got.append(repo) or files)
     monkeypatch.setattr(downloads, 'download_model', lambda item, root, emit, cancel: got.append(item['name'])
                         or Path(root) / 'models' / item['name'])
@@ -204,8 +200,8 @@ def test_nothing_found_downloads_the_recommended_model_and_llama_cpp(tmp_path, m
     monkeypatch.setattr(downloads, 'install_runtime', lambda item, root, emit, cancel: Path(root) / 'runtimes' / 'b1-vulkan' / 'llama-server.exe')
     config = Config(application='Demo', state_dir=str(tmp_path / 'state'))
     message = discover.setup(config)
-    assert got == [MUSE, 'Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf', 'mmproj-Muse-Glimmer-30B-Q4_K_M.gguf', 'cuda']
-    assert config.runtime['model'].endswith('Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf') and 'downloaded' in message
+    assert got == [Q27, 'Qwen3.8-27B-Q4_K_M.gguf', 'mmproj-Qwen3.8-27B-BF16.gguf', 'cuda']
+    assert config.runtime['model'].endswith('Qwen3.8-27B-Q4_K_M.gguf') and 'downloaded' in message
     assert 'installed llama.cpp' in message
 
 
@@ -291,7 +287,7 @@ def test_downloads_are_listed_and_need_a_yes(monkeypatch, tmp_path):
     hand' / 'offer download of llama and model with progress bars'."""
     from qtpy.QtWidgets import QMessageBox
     from qtpy_ai_sidecar import library
-    plan = {'model': None, 'name': None, 'executable': None, 'download_model': MUSE, 'download_runtime': 'vulkan',
+    plan = {'model': None, 'name': None, 'executable': None, 'download_model': Q27, 'download_runtime': 'vulkan',
             'notes': [], 'why': '', 'problems': []}
     monkeypatch.setattr(discover, 'plan', lambda config, model=None, name=None, say=None: plan)
     ran = []
@@ -301,7 +297,7 @@ def test_downloads_are_listed_and_need_a_yes(monkeypatch, tmp_path):
     dialog = library.LibraryDialog(Config(application='Demo', state_dir=str(tmp_path)))
     _synchronous(dialog, monkeypatch)
     dialog.set_up_automatically()
-    assert 'download from the internet' in asked[0] and 'about 19 GB' in asked[0] and 'huggingface.co' in asked[0]
+    assert 'download from the internet' in asked[0] and 'about 18 GB' in asked[0] and 'huggingface.co' in asked[0]
     assert 'github.com/ggml-org/llama.cpp' in asked[0]
     assert not ran and 'Nothing downloaded' in dialog.status.text()
     answer[0] = QMessageBox.StandardButton.Yes
@@ -336,7 +332,7 @@ def test_no_model_on_this_computer_says_so(tmp_path):
 
 def test_the_dialog_is_one_button_with_the_rest_under_advanced(monkeypatch, tmp_path):
     from qtpy_ai_sidecar import library
-    monkeypatch.setattr(hardware, 'recommend_for_this_computer', lambda: (MUSE, 'Muse-Glimmer 30B (this computer: 24 GB)'))
+    monkeypatch.setattr(hardware, 'recommend_for_this_computer', lambda: (Q27, 'Qwen3.8 27B (this computer: 24 GB)'))
     saved = []
     config = Config(application='Demo', state_dir=str(tmp_path))
     monkeypatch.setattr(config, 'save_connection', lambda: saved.append('c'))
@@ -373,14 +369,14 @@ def test_sending_with_no_model_sets_it_up_then_sends(tmp_path, monkeypatch):
 def test_nothing_found_and_the_offer_closed_keeps_the_text(tmp_path, monkeypatch):
     from qtpy_ai_sidecar import widgets
 
-    monkeypatch.setattr(discover, 'plan', lambda config: {'download_model': MUSE, 'download_runtime': 'vulkan'})
+    monkeypatch.setattr(discover, 'plan', lambda config: {'download_model': Q27, 'download_runtime': 'vulkan'})
     monkeypatch.setattr(discover, 'run_plan', lambda *a, **k: pytest.fail('nothing runs before the yes'))
     offered = []
     monkeypatch.setattr(widgets.QMessageBox, 'exec', lambda box: offered.append(box.text()) or 0)
     dock = widgets.AssistantDock(Config(application='Demo', state_dir=str(tmp_path)))
     dock.input.setPlainText('Make the letters bold')
     dock.send()
-    assert offered and 'download from the internet, once' in offered[0] and 'about 19 GB' in offered[0]
+    assert offered and 'download from the internet, once' in offered[0] and 'about 18 GB' in offered[0]
     assert 'huggingface.co' in offered[0] and 'github.com' in offered[0]
     assert dock.input.toPlainText() == 'Make the letters bold' and 'no model' in dock.status.text()
     dock.close()

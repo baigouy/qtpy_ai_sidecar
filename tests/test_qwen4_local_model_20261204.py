@@ -14,7 +14,7 @@ from qtpy_ai_sidecar.config import Config
 from qtpy_ai_sidecar.runtime import OwnedLlama
 
 QWEN4 = 'lmstudio-community/Qwen4-35B-A3B-GGUF'
-Q27 = 'lmstudio-community/Muse-Glimmer-30B-GGUF'      # replaced Qwen3.8 27B (2026-12-08)
+Q27 = 'lmstudio-community/Qwen3.8-27B-GGUF'
 
 
 def _string(text):
