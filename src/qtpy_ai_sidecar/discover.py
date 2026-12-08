@@ -321,14 +321,17 @@ def _named(item):
 
 def pick_model(items, recommended):
     """The recommended model, else the next smaller one of the list (never a larger one: it
-    would not fit); Q4_K_M preferred. None when none of the list is there."""
+    would not fit); Q4_K_M preferred. A retired model (hardware.RETIRED) already here stands in
+    for the one that replaced it. None when none of the list is there."""
     names = [repo for repo, _label, _need in hardware.LOCAL_MODELS]
+    recommended = hardware.RETIRED.get(recommended, recommended)
     start = names.index(recommended) if recommended in names else 0
     pairs = [_named(i) for i in items]
     for repo in names[start:]:
-        mine = [(n, p) for n, p in pairs if _short(repo) in n.lower().replace(':', '-')]
-        if mine:
-            return sorted(mine, key=lambda np: ('q4_k_m' not in np[0].lower(), np[0]))[0][1]
+        for each in [repo] + [old for old, new in hardware.RETIRED.items() if new == repo]:
+            mine = [(n, p) for n, p in pairs if is_model(n, each)]
+            if mine:
+                return sorted(mine, key=lambda np: ('q4_k_m' not in np[0].lower(), np[0]))[0][1]
     return None
 
 
@@ -378,9 +381,9 @@ def apply(config, model, executable, name=None):
     config.api_key_env = ''
     config.thinking_backend = 'llama_cpp'
     # its own context, not an online model's (chat 2026-11-23: Mistral's 200,000 tokens were
-    # kept, so llama.cpp reserved memory for 200k): 64k for the 27B and 35B-A3B models, as they
-    # were tested, 32k for the smaller ones
-    big = ('27b', '35b-a3b', '35b:a3b')
+    # kept, so llama.cpp reserved memory for 200k): 64k for the 27B, 30B and 35B-A3B models, as
+    # they were tested, 32k for the smaller ones
+    big = ('27b', '30b', '35b-a3b', '35b:a3b')
     config.context_tokens = 65536 if any(b in config.runtime['model_name'].lower() for b in big) else 32768
     config.output_tokens = min(config.output_tokens, config.context_tokens // 4)
     config.model = config.runtime['model_name']          # not the online model's name
@@ -411,28 +414,38 @@ def official_backend(gpu, mac):
 RUNTIME_SIZES = {'cuda': 'about 800 MB'}
 
 
-def plan(config, model=None, name=None, say=lambda text: None):
+def is_model(name, repo):
+    """True when a model file or Ollama tag `name` is the repository `repo`'s model."""
+    return _short(repo) in str(name).lower().replace(':', '-')
+
+
+def plan(config, model=None, name=None, say=lambda text: None, fetch=False):
     """What the local set-up will use, without downloading anything: a dict with 'model',
     'name', 'executable' (None when missing), 'download_model' (the repository to fetch, or
-    None), 'download_runtime' (the official llama.cpp build to fetch, or None), 'notes', 'why'
-    and 'problems' (llama-server builds found here that do not start, and why)."""
+    None), 'download_runtime' (the official llama.cpp build to fetch, or None), 'better' (the
+    recommended repository when the model found here is another one: the user chooses, user
+    2026-12-08 "always leave the user the final word and choice"), 'notes', 'why' and
+    'problems' (llama-server builds found here that do not start, and why). `fetch`: download
+    the recommended model even when another one is here (the user chose it)."""
     storage = config.storage()
     recommended, why, gpu, mac = recommendation()
     out = {'model': None, 'name': name, 'executable': None, 'download_model': None,
-           'download_runtime': None, 'notes': [], 'why': why, 'problems': []}
+           'download_runtime': None, 'better': None, 'notes': [], 'why': why, 'problems': []}
     if model is not None:
         out['model'] = Path(model)
         out['notes'].append(f'{name or Path(model).stem} from {where(model)}')
     else:
         say('Looking for models on this computer…')
         models = local_models(storage)
-        best = pick_model(models, recommended)
+        best = None if fetch else pick_model(models, recommended)
         if best is None:
             out['download_model'] = recommended
         else:
             out['model'] = best
             out['name'] = next((m['name'] for m in models if m['path'] == best), best.stem)
             out['notes'].append(f"{out['name']} found in {where(best)}")
+            if not is_model(_named(next((m for m in models if m['path'] == best), best))[0], recommended):
+                out['better'] = recommended
     say('Checking llama.cpp on this computer…')
     names = model_names(out['model']) if out['model'] else hardware.MODEL_NAMES.get(out['download_model'])
     too_old = []           # (folder of builds, version): its older builds are too old as well

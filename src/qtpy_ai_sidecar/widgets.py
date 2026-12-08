@@ -1293,6 +1293,12 @@ class AssistantDock(QDockWidget):
         try:
             plan = discover.plan(candidate)          # this computer only: nothing is downloaded
             wanted = discover.download_text(plan)
+            if plan.get('better') and not wanted:
+                # another model than the recommended one is here: the dialog lets the user choose
+                # (user 2026-12-08: "always leave the user the final word and choice")
+                self.library(auto=True)
+                config = self.engine.config
+                return config.provider != 'local' or bool(config.runtime.get('model') and config.runtime.get('executable'))
             if wanted:
                 # nothing is fetched before the user has seen what, how big, and from where
                 box = QMessageBox(self)
@@ -1704,6 +1710,8 @@ class AssistantDock(QDockWidget):
             red = getattr(button, '_action_red', None)
             if red is not None:
                 button.setStyleSheet(action_button_style(red, t))
+        for browser in self.findChildren(MessageBrowser):   # clickable bold words: link colour
+            browser.style_picks()
         if hasattr(self, 'vision_actions'):
             self.sync_vision_button()
         if hasattr(self, 'thinking_actions'):

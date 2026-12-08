@@ -169,7 +169,28 @@ class LibraryDialog(QDialog):
     def carry_out(self, plan):
         """After the look-up: ask before any download, then download (progress bar) and use."""
         from qtpy.QtWidgets import QMessageBox
-        from . import discover
+        from . import discover, hardware
+        if plan.get('better'):
+            # another model than the recommended one is here: the user chooses (user 2026-12-08:
+            # "always leave the user the final word and choice")
+            better = plan['better']
+            size = hardware.DOWNLOAD_GB.get(better)
+            title = better.split('/')[-1].replace('-GGUF', '')
+            box = QMessageBox(QMessageBox.Icon.Question, 'Local model',
+                              f"{plan['name']} is already on this computer.\n\n"
+                              f"Recommended for this computer: {title}"
+                              + (f' (about {size} GB to download)' if size else '') + '.', parent=self)
+            keep = box.addButton(f"Use {plan['name']}", QMessageBox.ButtonRole.AcceptRole)
+            fetch = box.addButton(f'Download {title}', QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(keep)
+            box.exec()
+            if box.clickedButton() is fetch:
+                self.run('plan', lambda: discover.plan(self.config, say=self.say, fetch=True))
+                return
+            if box.clickedButton() is not keep:
+                self.status.setText('Nothing changed.')
+                return
         wanted = discover.download_text(plan)
         if wanted and not self.downloads_agreed:
             text = 'To run the assistant on this computer, this will download from the internet:\n\n' + wanted

@@ -68,6 +68,47 @@ def test_the_panel_takes_the_host_colours_and_follows_a_theme_change(tmp_path):
         _wait()
 
 
+def test_clickable_bold_words_take_the_new_link_colour(tmp_path):
+    """PyFigures render, Dark theme: the bold 'A' of a reply written under Light kept the light
+    theme's dark blue and could hardly be read on the dark bubble."""
+    from qtpy_ai_sidecar.widgets import MessageBrowser, PICK_SCHEME
+    app = QApplication.instance() or QApplication([])
+    original = QPalette(app.palette())
+    _set_palette(app, '#ffffff', '#202020', '#ffffff', '#1e66f5')
+    dock = AssistantDock(Config(application='Demo', state_dir=str(tmp_path)))
+    try:
+        dock.show()
+        dock.add_message('assistant', 'Done: panel **A** is now 20 cm wide.')
+        _wait()
+
+        def pick_colours():
+            colours = set()
+            for browser in dock.findChildren(MessageBrowser):
+                block = browser.document().begin()
+                while block.isValid():
+                    it = block.begin()
+                    while not it.atEnd():
+                        fmt = it.fragment().charFormat()
+                        if fmt.isAnchor() and fmt.anchorHref().startswith(PICK_SCHEME + ':'):
+                            colours.add(fmt.foreground().color().name())
+                        it += 1
+                    block = block.next()
+            return colours
+
+        assert pick_colours() == {theme.tokens()['link']}
+        _set_palette(app, '#2d2d2d', '#dcdcdc', '#1e1e1e', '#2a64be')       # graphite dark
+        _wait()
+        t = theme.tokens()
+        assert pick_colours() == {t['link']}
+        assert theme.contrast(t['link'], t['base']) >= 3
+    finally:
+        dock.shutdown()
+        dock.close()
+        dock.deleteLater()
+        app.setPalette(original)
+        _wait()
+
+
 def test_a_bubble_added_later_keeps_its_look_under_an_app_wide_stylesheet(tmp_path):
     """litsearch and the batoolset themes style every QWidget from the application: a bubble
     built and then put in the panel kept that look (no border, a solid text background)."""
