@@ -17,6 +17,7 @@ import qtawesome as qta
 from .engine import Engine
 from .config import DEFAULT_NOTICE, DEFAULT_REMOTE_NOTICE
 from .adapters import NullAdapter
+from . import theme as _theme
 
 # config.vision: menu label, icon, button tooltip
 VISION_CHOICES = {
@@ -31,7 +32,8 @@ VISION_CHOICES = {
 }
 THINKING_CHOICES = [('Default', 'default'), ('On', 'enabled'), ('Off', 'disabled')]
 THINKING_LEVELS = ('default', 'low', 'medium', 'high')
-VISION_COLOUR, THINKING_COLOUR, OFF_COLOUR = '#3d7ab8', '#9a5fb8', '#8a7d72'
+VISION_COLOUR, THINKING_COLOUR, OFF_COLOUR = '#3d7ab8', '#9a5fb8', '#8a7d72'   # light-theme values;
+# the panel uses the host theme's tokens 'info', 'purple' and 'muted' (theme.py)
 
 
 FLASH_STYLE = 'background:#ffe9a8;border-radius:6px;'
@@ -66,7 +68,7 @@ def copy_with_feedback(text, button=None, flash=None):
         if label:
             button.setText('✓ Copied')
         else:
-            button.setIcon(qta.icon('mdi6.check', color='#2e7d32'))
+            button.setIcon(qta.icon('mdi6.check', color=_theme.tokens()['success']))
         button.setToolTip('Copied to the clipboard')
         def restore(b=button):
             try:
@@ -78,6 +80,30 @@ def copy_with_feedback(text, button=None, flash=None):
                 pass
         QTimer.singleShot(1500, restore)
     return True
+
+
+def set_themed_icon(widget, name, key='text'):
+    """Give *widget* the icon *name* in the theme colour *key* (theme.tokens); the panel
+    colours it again when the host application changes theme."""
+    widget._themed_icon = (name, key)
+    widget.setIcon(qta.icon(name, color=_theme.tokens()[key]))
+
+
+def repolish(widget):
+    """Style *widget* and its children again from the stylesheets now above them. A chat
+    bubble is built, then put in the panel: under a host with an app-wide stylesheet
+    (litsearch, batoolset themes) it otherwise kept that sheet's look: no border, a solid
+    text background (2026-12-08)."""
+    for w in [widget] + widget.findChildren(QWidget):
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
+def action_button_style(red, t):
+    colour = t['danger'] if red else t['muted']
+    return (f'QToolButton {{ color: {colour}; border: 1px solid {colour}; border-radius: 4px; '
+            f'padding: 2px 8px; background: transparent; }} '
+            f'QToolButton:hover {{ background: {t["danger_bg"] if red else t["hover"]}; }}')
 
 
 def _set_flash(widget, old, on):
@@ -228,8 +254,8 @@ def badges(details):
     """An eye (reads images) and a brain (thinks) side by side, in fixed slots
     so the names line up."""
     return QIcon(_BadgeEngine([
-        qta.icon('mdi6.eye-outline', color='#3d7ab8') if details.get('vision') else None,
-        qta.icon('mdi6.brain', color='#9a5fb8') if details.get('reasoning') else None]))
+        qta.icon('mdi6.eye-outline', color=_theme.tokens()['info']) if details.get('vision') else None,
+        qta.icon('mdi6.brain', color=_theme.tokens()['purple']) if details.get('reasoning') else None]))
 
 
 class _NoWheel(QObject):
@@ -397,11 +423,11 @@ class ModelPicker(QComboBox):
     def show_key_state(self):
         model = self.dock.engine.config.model
         if self.has_key is None:
-            icon, tip = qta.icon('fa5s.server', color='#72533e'), 'Local server: no API key needed'
+            icon, tip = qta.icon('fa5s.server', color=_theme.tokens()['muted']), 'Local server: no API key needed'
         elif self.has_key:
-            icon, tip = qta.icon('fa5s.key', color='#3d8b40'), 'API key stored in the OS vault. Click to change or delete it.'
+            icon, tip = qta.icon('fa5s.key', color=_theme.tokens()['success']), 'API key stored in the OS vault. Click to change or delete it.'
         else:
-            icon, tip = qta.icon('fa5s.key', color='#c0392b'), 'No API key stored. Click to add it.'
+            icon, tip = qta.icon('fa5s.key', color=_theme.tokens()['danger']), 'No API key stored. Click to add it.'
         env = getattr(self.dock.engine.config, 'api_key_env', '')
         if env and self.has_key is not None:
             tip = f'API key read from the environment variable {env}'
@@ -510,8 +536,8 @@ def markdown_to_plain(text):
 
 class MessageBrowser(QTextBrowser):
     """Fit to actual wrapped text; the outer conversation owns scrolling."""
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self._fitting = False
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -538,7 +564,7 @@ class MessageBrowser(QTextBrowser):
                     cursor.setPosition(fragment.position() + fragment.length(), QTextCursor.MoveMode.KeepAnchor)
                     change = QTextCharFormat()
                     change.setFontUnderline(False)
-                    change.setForeground(QColor('#7a3f1d'))
+                    change.setForeground(QColor(_theme.tokens()['link']))
                     change.setToolTip('Click to put this in the message box')
                     cursor.mergeCharFormat(change)
                 it += 1
@@ -611,12 +637,14 @@ class AssistantDock(QDockWidget):
         title = QLabel(config.application + ' Assistant')
         title.setStyleSheet('font-size:18px; font-weight:600')
         top.addWidget(title, 1)
-        export = QPushButton(qta.icon('fa5s.file-export'), '')
+        export = QPushButton('')
+        set_themed_icon(export, 'fa5s.file-export')
         export.setToolTip('Export this conversation for debugging')
         export.clicked.connect(self.export)
         top.addWidget(export)
         # this chat's edits saved and run again without the model (qtpy_ai_sidecar.procedures)
-        self.procedures_button = QPushButton(qta.icon('fa5s.list-ol'), '')
+        self.procedures_button = QPushButton('')
+        set_themed_icon(self.procedures_button, 'fa5s.list-ol')
         self.procedures_button.setToolTip('Procedures: save this chat\'s edits, run them again, step through a chat')
         procedures_menu = QMenu(self.procedures_button)
         procedures_menu.addAction('Replay a chat (turn by turn)…', lambda: self.procedure_action('replay'))
@@ -632,20 +660,24 @@ class AssistantDock(QDockWidget):
                                                           lambda: self.procedure_action('video'))
         self.procedures_button.setMenu(procedures_menu)
         top.addWidget(self.procedures_button)
-        self.settings_button = QPushButton(qta.icon('fa5s.cog'), '')
+        self.settings_button = QPushButton('')
+        set_themed_icon(self.settings_button, 'fa5s.cog')
         self.settings_button.setToolTip('Model performance, thinking and preview settings')
         self.settings_button.clicked.connect(self.settings)
         top.addWidget(self.settings_button)
         # one button for the model: it asks "on this computer or online?" first (user 2026-11-23)
-        self.connection_button = QPushButton(qta.icon('fa5s.microchip'), 'Model')
+        self.connection_button = QPushButton('Model')
+        set_themed_icon(self.connection_button, 'fa5s.microchip')
         self.connection_button.setToolTip('Choose the model: on this computer or an online service')
         self.connection_button.clicked.connect(lambda: self.choose_model())
         top.addWidget(self.connection_button)
-        self.library_button = QPushButton(qta.icon('fa5s.download'), '')     # reached through Model
+        self.library_button = QPushButton('')
+        set_themed_icon(self.library_button, 'fa5s.download')     # reached through Model
         self.library_button.setToolTip('Local model: set up automatically, download or change it')
         self.library_button.clicked.connect(lambda: self.library())
         self.library_button.setVisible(False)
-        self.tools_button = QPushButton(qta.icon('fa5s.tools'), '')
+        self.tools_button = QPushButton('')
+        set_themed_icon(self.tools_button, 'fa5s.tools')
         self.tools_button.setToolTip('MCP server configuration: import or export')
         tools_menu = QMenu(self.tools_button)
         tools_menu.addAction('Import MCP configuration…', self.import_servers)
@@ -659,7 +691,7 @@ class AssistantDock(QDockWidget):
         # not obvious behind the plug icon alone (2026-11-03)
         self.connection_label = QPushButton()
         self.connection_label.setFlat(True)
-        self.connection_label.setIcon(qta.icon('fa5s.plug'))
+        set_themed_icon(self.connection_label, 'fa5s.plug')
         self.connection_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.connection_label.setStyleSheet('QPushButton { text-align: left; padding: 2px 4px; }')
         self.connection_label.setToolTip('The model the chat uses now; click to change it')
@@ -745,7 +777,8 @@ class AssistantDock(QDockWidget):
         self.thinking_mode.currentIndexChanged.connect(self.change_thinking)
         self.thinking_slider.valueChanged.connect(self.change_thinking)
         controls = QHBoxLayout()
-        self.compress = QPushButton(qta.icon('fa5s.compress-alt'), '')
+        self.compress = QPushButton('')
+        set_themed_icon(self.compress, 'fa5s.compress-alt')
         self.compress.clicked.connect(lambda: self.run(lambda: self.engine.compact(self.emit)))
         self.compress.setAccessibleName('Compress')
         self.compress.setToolTip('Compress conversation')
@@ -780,7 +813,8 @@ class AssistantDock(QDockWidget):
         self.sync_vision_button()
         controls.addWidget(self.thinking_button)
         self.sync_thinking_controls()
-        self.send_button = QPushButton(qta.icon('fa5s.arrow-up', color='#fffdf9'), '')
+        self.send_button = QPushButton('')
+        set_themed_icon(self.send_button, 'fa5s.arrow-up', 'on_accent')
         self.send_button.setObjectName('composerSend')
         self.send_button.setAccessibleName('Send')
         self.send_button.setToolTip('Send')
@@ -807,22 +841,7 @@ class AssistantDock(QDockWidget):
         self.notice.setWordWrap(True)
         root.addWidget(self.notice)
         self.update_notice()
-        body.setStyleSheet('''QLabel#modelNotice {color:#a15c00;}
-            ''' + '''QWidget#sidecarBody {background:#fbf7f1;color:#493c32;}
-            QFrame#composerFrame {background:#fffdf9;border:1px solid #d8bea9;border-radius:18px;}
-            QPlainTextEdit#composerInput {background:transparent;border:0;border-radius:0;padding:5px;}
-            QPlainTextEdit#composerInput:disabled {background:transparent;color:#81756a;}
-            QFrame#composerFrame QComboBox {background:transparent;border:0;padding:3px;color:#72533e;}
-            QPushButton#composerSend {background:#b5754c;border:0;border-radius:18px;padding:0;}
-            QPushButton#composerSend:hover {background:#995e3a;}
-            QPushButton#composerSend:disabled {background:#c9b8ab;}
-            QPlainTextEdit {background:#fffdf9;border:1px solid #d8bea9;border-radius:9px;padding:9px;}
-            QPlainTextEdit:disabled {background:#e8e2da;color:#81756a;}
-            QPushButton {padding:7px;border:1px solid #d8bea9;border-radius:7px;}
-            QPushButton:hover {background:#f0dfcc;} QScrollArea {border:0;}
-            QFrame[role="assistant"] {background:#fffdf9;border:1px solid #e2cdbb;border-radius:12px;}
-            QFrame[role="user"] {background:#f3e4d4;border:1px solid #dfc8b3;border-radius:12px;}
-            QTextBrowser {background:transparent;border:0;}''')
+        self.apply_colours()
         self.message_event.connect(self.receive)
         self.completed.connect(self.finished)
         self.timer = QTimer(self)
@@ -849,17 +868,19 @@ class AssistantDock(QDockWidget):
             self.message_event.emit(kind, value)
 
     def add_message(self, role, text):
-        frame = QFrame()
+        frame = QFrame(self.messages.parentWidget())
         frame.setProperty('role', role)
         frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(5)
-        label = QLabel(('You' if role == 'user' else self.engine.config.application + ' Assistant') + ' · ' + time.strftime('%H:%M'))
-        label.setStyleSheet('color:#a17351;font-weight:600')
+        label = QLabel(frame)
+        label.setText(('You' if role == 'user' else self.engine.config.application + ' Assistant') + ' · ' + time.strftime('%H:%M'))
+        label.setObjectName('bubbleTitle')
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         # one widget, so the message stays the layout's second item (callers use itemAt(1))
-        header = QFrame()
+        header = QFrame(frame)
+        header.setObjectName('bubbleHeader')
         header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         head = QHBoxLayout(header)
         head.setContentsMargins(0, 0, 0, 0)
@@ -867,7 +888,7 @@ class AssistantDock(QDockWidget):
         head.addStretch(1)
         # a tiny copy icon on every bubble (user 2026-11-24)
         copy = QToolButton()
-        copy.setIcon(qta.icon('mdi6.content-copy', color='#a17351'))
+        set_themed_icon(copy, 'mdi6.content-copy', 'muted')
         copy.setIconSize(QSize(14, 14))
         copy.setAutoRaise(True)
         copy.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -876,7 +897,7 @@ class AssistantDock(QDockWidget):
         copy.setStyleSheet('QToolButton { border: none; padding: 0; }')
         head.addWidget(copy)
         layout.addWidget(header)
-        browser = MessageBrowser()
+        browser = MessageBrowser(frame)
         copy.clicked.connect(lambda _c=False, b=browser, k=copy:
                              copy_with_feedback(b.toPlainText(), button=k, flash=b))
         frame.copy_button = copy
@@ -895,6 +916,7 @@ class AssistantDock(QDockWidget):
         row.setContentsMargins(65 if role == 'user' else 0, 3, 0 if role == 'user' else 45, 3)
         row.addWidget(frame, 0, Qt.AlignmentFlag.AlignTop)
         self.messages.insertLayout(self.messages.count() - 1, row)
+        repolish(frame)
         self._follow_tail = True
         self._schedule_tail()
         return layout
@@ -999,6 +1021,7 @@ class AssistantDock(QDockWidget):
                 self._action_hosts = {}
             self._action_hosts[value.get('id')] = host
         box = QFrame()
+        box.setObjectName('bubbleActions')
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 2, 0, 0)
         row.setSpacing(6)
@@ -1008,16 +1031,14 @@ class AssistantDock(QDockWidget):
             b.setText(text)
             b.setToolTip(f"{tip} (document action: {value.get('status', 'recorded')})")
             red = action == 'undo'
-            colour = '#b3261e' if red else '#6b5a4a'
             if icon:
                 try:
-                    b.setIcon(qta.icon(icon, color=colour))
+                    set_themed_icon(b, icon, 'danger' if red else 'muted')
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
                 except Exception:
                     pass
-            b.setStyleSheet(f'QToolButton {{ color: {colour}; border: 1px solid {colour}; border-radius: 4px; '
-                            f'padding: 2px 8px; background: transparent; }} '
-                            f'QToolButton:hover {{ background: {"#fdecea" if red else "#f3ece6"}; }}')
+            b._action_red = red
+            b.setStyleSheet(action_button_style(red, _theme.tokens()))
 
             def clicked(_checked=False, a=action, ident=value.get('id')):
                 if self.busy:                    # run() would refuse it: keep the button
@@ -1053,7 +1074,7 @@ class AssistantDock(QDockWidget):
         # stopping keeps what is already done ("Stop" sounded like throwing the edits away
         # while the model was only re-checking them, 2026-11-12)
         self.send_button.setToolTip('Stop here: the changes already made stay (Undo removes them)')
-        self.send_button.setIcon(qta.icon('fa5s.stop', color='#fffdf9'))
+        set_themed_icon(self.send_button, 'fa5s.stop', 'on_accent')
         self.thinking_mode.setEnabled(False)
         self.thinking_slider.setEnabled(False)
         self.thinking_button.setEnabled(False)
@@ -1091,7 +1112,7 @@ class AssistantDock(QDockWidget):
         self.send_button.setEnabled(True)
         self.send_button.setAccessibleName('Send')
         self.send_button.setToolTip('Send')
-        self.send_button.setIcon(qta.icon('fa5s.arrow-up', color='#fffdf9'))
+        set_themed_icon(self.send_button, 'fa5s.arrow-up', 'on_accent')
         self.sync_thinking_controls()
         self.sync_vision_button()            # the first message found out whether it reads images
         self.compress.setEnabled(True)
@@ -1149,7 +1170,7 @@ class AssistantDock(QDockWidget):
                    'Model vision: automatic. This model reads text only: it gets text descriptions.')
         elif reads is not None:
             tip += ' This model ' + ('reads images.' if reads else 'reads text only.')
-        self.vision_button.setIcon(qta.icon(icon, color=VISION_COLOUR if value != 'none' else OFF_COLOUR))
+        self.vision_button.setIcon(qta.icon(icon, color=_theme.tokens()['info' if value != 'none' else 'muted']))
         self.vision_button.setToolTip(tip + ' Click to change.')
         for v, action in self.vision_actions.items():
             action.setChecked(v == value)
@@ -1196,7 +1217,7 @@ class AssistantDock(QDockWidget):
         off = config.thinking == 'disabled' and not strength_only
         self.thinking_button.setEnabled(supported and not self.busy)
         self.thinking_button.setIcon(qta.icon('mdi6.brain',
-                                              color=OFF_COLOUR if (off or thinks is False or not supported) else THINKING_COLOUR))
+                                              color=_theme.tokens()['muted' if (off or thinks is False or not supported) else 'purple']))
         label = dict((v, l) for l, v in THINKING_CHOICES)[config.thinking]
         state = f'Thinking: {label}' + ('' if off else f' · strength {config.thinking_strength.capitalize()}')
         about = {True: ' This model thinks before answering.', False: ' This model does not think.'}.get(thinks, '')
@@ -1669,6 +1690,39 @@ class AssistantDock(QDockWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.preload_model()
+
+    def apply_colours(self):
+        """The panel in the host application's colours (theme.py, user 2026-12-08: the chat
+        should match the rest of the GUI); called again when the host changes theme."""
+        t = _theme.tokens()
+        self.widget().setStyleSheet(_theme.panel_qss(t))
+        from qtpy.QtWidgets import QAbstractButton
+        for button in self.findChildren(QAbstractButton):
+            spec = getattr(button, '_themed_icon', None)
+            if spec:
+                button.setIcon(qta.icon(spec[0], color=t[spec[1]]))
+            red = getattr(button, '_action_red', None)
+            if red is not None:
+                button.setStyleSheet(action_button_style(red, t))
+        if hasattr(self, 'vision_actions'):
+            self.sync_vision_button()
+        if hasattr(self, 'thinking_actions'):
+            self.sync_thinking_controls()
+        picker = getattr(self, 'model_picker', None)
+        if picker is not None and hasattr(picker, 'show_key_state'):
+            picker.show_key_state()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange)
+                and not getattr(self, '_recolouring', False) and self.widget() is not None):
+            self._recolouring = True
+            try:
+                self.apply_colours()
+            except Exception:                # a slot error would abort the application
+                pass
+            finally:
+                self._recolouring = False
 
     def free_model(self):
         """The panel was closed: stop any answer and the local model, so the GPU is free;
