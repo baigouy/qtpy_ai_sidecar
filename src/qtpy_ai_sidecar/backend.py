@@ -268,6 +268,11 @@ class ModelClient:
     async def complete(self, messages, tools, cancel, emit, max_tokens=None, final_only=False):
         headers = {}
         base_url = self.config.base_url
+        # shouted MUST / NEVER / IMPORTANT in normal case for frontier cloud models,
+        # which over-apply them; local models get the prompt unchanged (user, 2026-12-09)
+        if self.config.provider != 'local':
+            from .emphasis import soften_request
+            messages, tools = soften_request(self.config, messages, tools)
         if self.config.provider == 'local' and not self.runtime:
             raise ValueError('Choose a GGUF model and llama-server in Model Library before sending. Local mode uses the sidecar-managed runtime.')
         if self.config.provider == 'anthropic':
