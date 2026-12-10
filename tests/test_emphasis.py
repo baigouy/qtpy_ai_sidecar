@@ -29,7 +29,9 @@ def test_all_capitals_heading_kept_whole():
 
 
 def test_frontier_detection():
-    assert is_frontier(cfg('anthropic')) and is_frontier(cfg('openai')) and is_frontier(cfg('mistral'))
+    assert is_frontier(cfg('anthropic')) and is_frontier(cfg('openai'))
+    assert not is_frontier(cfg('mistral'))                      # live A/B 2026-12-10
+    assert not is_frontier(cfg('openrouter', 'mistralai/mistral-large-4'))
     assert is_frontier(cfg('openrouter', 'anthropic/claude-opus-5-5'))
     assert not is_frontier(cfg('openrouter', 'qwen/qwen3.8-27b'))
     assert not is_frontier(cfg('openrouter', 'openai/gpt-oss-120b'))
@@ -59,7 +61,7 @@ def test_local_models_get_the_prompt_unchanged():
 def test_switch_turns_softening_off(monkeypatch):
     messages = [{'role': 'system', 'content': 'NEVER guess.'}]
     monkeypatch.setenv('QTPY_AI_SIDECAR_SOFTEN', '0')
-    out, _ = soften_request(cfg('mistral'), messages, None)
+    out, _ = soften_request(cfg('anthropic'), messages, None)
     assert out is messages
     monkeypatch.setenv('QTPY_AI_SIDECAR_SOFTEN', '1')
-    assert soften_request(cfg('mistral'), messages, None)[0][0]['content'] == 'Never guess.'
+    assert soften_request(cfg('anthropic'), messages, None)[0][0]['content'] == 'Never guess.'

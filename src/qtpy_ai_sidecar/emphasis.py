@@ -29,8 +29,11 @@ _FIRST_WORD = re.compile(r" +([A-Z]{2,}(?:'[A-Z]+)?)(?![\w\]])")
 
 # providers whose models are all frontier models, and OpenRouter's frontier families;
 # Groq, custom providers and local servers run open models: left as they are
-FRONTIER_PROVIDERS = ('anthropic', 'openai', 'mistral')
-FRONTIER_ROUTES = ('anthropic/', 'openai/gpt-5', 'openai/o', 'google/gemini', 'mistralai/mistral-large')
+# not Mistral: in a live A/B (2026-12-10, runs/20261210_soften_ab) Mistral Large 4 deliberated
+# longer on softened rules that conflict with the request and once ran out of output tokens;
+# it behaves like an older model here (user)
+FRONTIER_PROVIDERS = ('anthropic', 'openai')
+FRONTIER_ROUTES = ('anthropic/', 'openai/gpt-5', 'openai/o', 'google/gemini')
 
 
 def is_frontier(config):
