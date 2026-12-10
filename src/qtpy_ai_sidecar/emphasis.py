@@ -13,6 +13,7 @@ are not in the list: litsearch's search guidance and SQL tools need them in capi
 is softened only right after a booster verb ("DO NOT", "MUST NOT"). Text in `backticks`
 is left as it is.
 """
+import os
 import re
 
 BOOSTERS = frozenset('''
@@ -68,8 +69,8 @@ def _soften_prose(text):
 def soften_request(config, messages, tools):
     """(messages, tools) as sent: for a frontier cloud model, system messages and tool
     descriptions with their shouted words softened; unchanged otherwise. The inputs
-    are never modified."""
-    if not is_frontier(config):
+    are never modified. QTPY_AI_SIDECAR_SOFTEN=0 turns it off (A/B runs)."""
+    if os.environ.get('QTPY_AI_SIDECAR_SOFTEN', '1') == '0' or not is_frontier(config):
         return messages, tools
     out = [dict(m, content=soften(m['content'])) if m.get('role') == 'system' and isinstance(m.get('content'), str)
            else m for m in messages]

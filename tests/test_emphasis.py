@@ -54,3 +54,12 @@ def test_local_models_get_the_prompt_unchanged():
     tools = [{'type': 'function', 'function': {'name': 'f', 'description': 'ALWAYS call first.'}}]
     out, out_tools = soften_request(cfg('local'), messages, tools)
     assert out is messages and out_tools is tools
+
+
+def test_switch_turns_softening_off(monkeypatch):
+    messages = [{'role': 'system', 'content': 'NEVER guess.'}]
+    monkeypatch.setenv('QTPY_AI_SIDECAR_SOFTEN', '0')
+    out, _ = soften_request(cfg('mistral'), messages, None)
+    assert out is messages
+    monkeypatch.setenv('QTPY_AI_SIDECAR_SOFTEN', '1')
+    assert soften_request(cfg('mistral'), messages, None)[0][0]['content'] == 'Never guess.'
