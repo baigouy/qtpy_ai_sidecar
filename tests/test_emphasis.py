@@ -20,6 +20,14 @@ def test_acronyms_tags_syntax_and_code_kept():
     assert soften(text) == text
 
 
+def test_all_capitals_heading_kept_whole():
+    # litsearch's rule heading became "SEARCH only WHERE THE USER SAYS" (2026-12-10)
+    text = "RULE 2 -- SEARCH ONLY WHERE THE USER SAYS: 'my PDFs' -> search_library."
+    assert soften(text) == text
+    assert soften('NEVER EVER guess.') == 'NEVER EVER guess.'
+    assert soften('Use it ALWAYS. MUST NOT fail.') == 'Use it always. Must not fail.'
+
+
 def test_frontier_detection():
     assert is_frontier(cfg('anthropic')) and is_frontier(cfg('openai')) and is_frontier(cfg('mistral'))
     assert is_frontier(cfg('openrouter', 'anthropic/claude-opus-5-5'))

@@ -23,6 +23,8 @@ MANDATORY ABSOLUTELY SHOULD CANNOT DON'T DOESN'T REMEMBER CAREFUL VERY
 _WORD = re.compile(r"(?<![\w\[])(?:(DO|DOES|MUST|SHOULD) NOT|[A-Z]{2,}(?:'[A-Z]+)?)(?![\w\]])")
 _CODE = re.compile(r'(`[^`\n]*`)')
 _SENTENCE_START = re.compile(r'(?:^|[.!?:]\s+|\n\s*)$')
+_LAST_WORD = re.compile(r"(?<![\w\[])([A-Z]{2,}(?:'[A-Z]+)?) +$")
+_FIRST_WORD = re.compile(r" +([A-Z]{2,}(?:'[A-Z]+)?)(?![\w\]])")
 
 # providers whose models are all frontier models, and OpenRouter's frontier families;
 # Groq, custom providers and local servers run open models: left as they are
@@ -49,6 +51,12 @@ def _soften_prose(text):
     def tone(match):
         word = match.group(0)
         if not match.group(1) and word not in BOOSTERS:
+            return word
+        # a word in an all-capitals heading ("SEARCH ONLY WHERE THE USER SAYS") stays:
+        # softening it alone gave "SEARCH only WHERE..." (litsearch, 2026-12-10)
+        before = _LAST_WORD.search(text, 0, match.start())
+        after = _FIRST_WORD.match(text, match.end())
+        if any(m and m.group(1) not in BOOSTERS and m.group(1) != 'NOT' for m in (before, after)):
             return word
         lower = word.lower()
         if _SENTENCE_START.search(text[:match.start()]):
