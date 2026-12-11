@@ -30,10 +30,11 @@ def stop_all():
 atexit.register(stop_all)
 
 
-def tie_to_this_process(process):
+def tie_to_this_process(process, name=None):
     """Windows: put the server in a job object closed with this process, so Windows ends it
     even after a crash or a forced exit (os._exit skips atexit). Returns the job handle (kept
-    open for the application's lifetime) or None."""
+    open for the application's lifetime) or None. A named job (shared server) can be opened by
+    other applications: it ends when the last of them closes its handle."""
     if sys.platform != 'win32':
         return None
     try:
@@ -59,7 +60,7 @@ def tie_to_this_process(process):
             _fields_ = [('BasicLimitInformation', Basic), ('IoInfo', ctypes.c_uint64 * 6),
                         ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
                         ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
-        job = kernel32.CreateJobObjectW(None, None)
+        job = kernel32.CreateJobObjectW(None, name)
         if not job:
             return None
         info = Extended()
@@ -90,6 +91,11 @@ def reasoning_control(template):
 # 24 GB with both choices, 2026-12-07; its projector is another 0.9 GB)
 LONG_CONTEXT = 131072
 KV_CACHE_TYPES = ('f16', 'q8_0', 'q4_0')
+# the shared server's memory pool, in conversations of the application's context. One: on
+# Bonsai (2026-12-11) a 64k pool for 4 slots took 13.3 GB, about what one private server takes;
+# a 128k pool 17.5 GB, too much for a 12 GB card. An idle slot's conversation goes to the system
+# memory (llama.cpp's --cache-ram) when the pool is needed and comes back when that app asks again
+SHARED_CONTEXT_SLOTS = 1
 
 
 def kv_cache_type(settings, context_tokens):
@@ -135,13 +141,16 @@ class OwnedLlama:
         self.reasoning_control = None   # 'toggle', 'strength' or None, read from the loaded chat template
         self.preloading = None          # the thread loading the model before the first message
         self.preload_cancel = threading.Event()
+        self.shared = None              # the shared server's entry, when this application uses one
+        self.job = None
+        self._shared_in_use_by_others = False
 
     def preload(self):
         """Load the model now, in the background, so the first message does not wait for it
         (user 2026-12-04: "the first request slow down is painful"; Qwen4 35B-A3B took 40-75 s
         to load, then read its first prompts at full speed). A message sent meanwhile waits
         for this load (ensure). Errors are left for that message to report."""
-        if self.preloading and self.preloading.is_alive() or self.process and self.process.poll() is None:
+        if self.preloading and self.preloading.is_alive() or self.shared or self.process and self.process.poll() is None:
             return
         settings = self.config.runtime
         if not (settings.get('model') and settings.get('executable')):
@@ -180,6 +189,8 @@ class OwnedLlama:
             await asyncio.sleep(.2)
         if self.process and self.process.poll() is None:
             return self.url, self.key
+        if self.shared and await self._healthy(self.url, self.key):
+            return self.url, self.key
         self.stop()
         settings = self.config.runtime
         executable, model = Path(settings['executable']), Path(settings['model'])
@@ -187,16 +198,22 @@ class OwnedLlama:
         if not executable.is_file() or not model.is_file() or not (model.suffix.lower() == '.gguf' or is_gguf(model)):
             raise ValueError('The local model or llama.cpp is missing (moved or deleted?). '
                              'Set it up again with the Model button.')
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            port = sock.getsockname()[1]
-        self.url = f'http://127.0.0.1:{port}'
-        folder = self.config.storage()
-        folder.mkdir(parents=True, exist_ok=True)
-        log_path = folder / 'llama-server.log'
-        self.log = log_path.open('w', encoding='utf-8')
+        from . import shared_server
+        if settings.get('share', True) and shared_server.available():
+            async with shared_server.lock(self.config, cancel):
+                if await self._use_shared(executable, model, emit):
+                    return self.url, self.key
+                if not self._shared_in_use_by_others:
+                    return await self._start(executable, model, cancel, emit, shared=True)
+        return await self._start(executable, model, cancel, emit, shared=False)
+
+    def command(self, executable, model, port, key, slots=1, context=None):
+        """The llama-server command line."""
+        settings = self.config.runtime
         command = [str(executable), '-m', str(model), '--host', '127.0.0.1', '--port', str(port),
-                   '--api-key', self.key, '--jinja', '-c', str(self.config.context_tokens), '-np', '1']
+                   '--api-key', key, '--jinja', '-c', str(context or self.config.context_tokens), '-np', str(slots)]
+        if slots > 1:                 # one memory pool for all slots, each may use all of it
+            command += ['-kvu']
         layers = 0 if settings.get('force_cpu') else settings.get('gpu_layers', 99)
         from .discover import fits_by_itself
         # "all on the graphics card" (99): a llama.cpp that fits the model by itself is left to
@@ -225,11 +242,68 @@ class OwnedLlama:
             command += ['--threads', str(settings['threads'])]
         if self.config.thinking_budget >= 0:
             command += ['--reasoning-budget', str(self.config.thinking_budget)]
+        return command
+
+    def shared_context(self):
+        """The shared server's memory pool, in tokens: SHARED_CONTEXT_SLOTS conversations of
+        this application's size (settings['shared_context'] to change it)."""
+        return int(self.config.runtime.get('shared_context') or self.config.context_tokens * SHARED_CONTEXT_SLOTS)
+
+    async def _healthy(self, url, key):
+        try:
+            async with httpx.AsyncClient(timeout=3) as client:
+                return (await client.get(url + '/health', headers={'Authorization': 'Bearer ' + key})).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    async def _use_shared(self, executable, model, emit):
+        """Use the server another application started, when its settings are this one's.
+        Sets _shared_in_use_by_others when a server runs with other settings (this
+        application then starts a private one, as before sharing)."""
+        from . import shared_server
+        self._shared_in_use_by_others = False
+        entry = shared_server.read(self.config)
+        if not entry:
+            return False
+        job = shared_server.open_job(entry.get('job'))
+        if not job:                         # its last application closed it: the server is gone
+            shared_server.forget(self.config, entry.get('job'))
+            return False
+        if not await self._healthy(entry['url'], entry['key']):
+            shared_server.close_job(job)
+            return False
+        wanted = shared_server.identity(self.command(executable, model, 0, ''))
+        if entry.get('identity') != wanted or entry.get('context', 0) < self.config.context_tokens:
+            shared_server.close_job(job)
+            self._shared_in_use_by_others = True
+            return False
+        self.job, self.shared = job, entry
+        self.url, self.key = entry['url'], entry['key']
+        async with httpx.AsyncClient(timeout=3) as client:
+            await self._read_template(client)
+        emit('status', 'Local model ready (shared with another application)')
+        return True
+
+    async def _start(self, executable, model, cancel, emit, shared):
+        from . import shared_server
+        self.key = secrets.token_urlsafe(32)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        self.url = f'http://127.0.0.1:{port}'
+        folder = self.config.storage()
+        folder.mkdir(parents=True, exist_ok=True)
+        log_path = folder / 'llama-server.log'
+        self.log = log_path.open('w', encoding='utf-8')
+        slots = int(self.config.runtime.get('shared_slots') or shared_server.DEFAULT_SLOTS) if shared else 1
+        context = self.shared_context() if shared else None
+        command = self.command(executable, model, port, self.key, slots, context)
         from .discover import runtime_environment     # LM Studio's builds need their vendor libraries
         self.process = subprocess.Popen(command, cwd=executable.parent, stdout=self.log, env=runtime_environment(executable),
             stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        _RUNNING.add(self.process)
-        self.job = tie_to_this_process(self.process)     # ends with the application, whatever happens
+        job_name = shared_server.new_job_name() if shared else None
+        _RUNNING.add(self.process)       # until it is shared (then its job ends it with the last application)
+        self.job = tie_to_this_process(self.process, name=job_name)     # ends with the application(s), whatever happens
         try:
             async with httpx.AsyncClient(timeout=1) as client:
                 for _ in range(600):
@@ -241,6 +315,12 @@ class OwnedLlama:
                         response = await client.get(self.url + '/health', headers={'Authorization': 'Bearer ' + self.key})
                         if response.status_code == 200:
                             await self._read_template(client)
+                            if shared and self.job:
+                                self.shared = dict(url=self.url, key=self.key, job=job_name, pid=self.process.pid,
+                                                   identity=shared_server.identity(command), context=context, slots=slots)
+                                shared_server.write(self.config, self.shared)
+                                _RUNNING.discard(self.process)   # not stopped when this application quits
+                                self.process = None      # from now on the job, not this application, owns it
                             emit('status', 'Local model ready')
                             return self.url, self.key
                     except httpx.HTTPError:
@@ -286,6 +366,10 @@ class OwnedLlama:
         self.stop()
 
     def stop(self):
+        if self.shared:                  # only give up this application's hold on the shared server
+            from . import shared_server
+            shared_server.close_job(self.job)
+            self.job = self.shared = None
         if self.process and self.process.poll() is None:
             self.process.terminate()
             try:
@@ -294,6 +378,10 @@ class OwnedLlama:
                 self.process.kill()
                 self.process.wait(timeout=3)
         _RUNNING.discard(self.process)
+        if self.process is not None and self.job:
+            from . import shared_server
+            shared_server.close_job(self.job)   # this server's job (its process has ended)
+            self.job = None
         self.process = None
         if self.log:
             self.log.close()

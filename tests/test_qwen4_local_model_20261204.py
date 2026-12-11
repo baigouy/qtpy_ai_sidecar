@@ -153,7 +153,7 @@ def _command(monkeypatch, tmp_path, executable, **runtime):
 
     monkeypatch.setattr(module.subprocess, 'Popen', Process)
     monkeypatch.setattr(module.httpx, 'AsyncClient', Client)
-    monkeypatch.setattr(module, 'tie_to_this_process', lambda process: None)
+    monkeypatch.setattr(module, 'tie_to_this_process', lambda process, name=None: None)
     config = Config(state_dir=str(tmp_path / 'state'),
                     runtime={'executable': str(executable), 'model': str(model), **runtime})
     llama = OwnedLlama(config)
@@ -294,7 +294,7 @@ def test_the_model_loads_before_the_first_message_and_is_loaded_once(monkeypatch
 
     monkeypatch.setattr(module.subprocess, 'Popen', Process)
     monkeypatch.setattr(module.httpx, 'AsyncClient', Client)
-    monkeypatch.setattr(module, 'tie_to_this_process', lambda process: None)
+    monkeypatch.setattr(module, 'tie_to_this_process', lambda process, name=None: None)
     exe, model = tmp_path / 'llama-server.exe', _gguf(tmp_path / 'm.gguf')
     exe.write_bytes(b'MZ')
     llama = OwnedLlama(Config(state_dir=str(tmp_path / 'state'), runtime={'executable': str(exe), 'model': str(model)}))
