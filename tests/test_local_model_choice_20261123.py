@@ -6,11 +6,11 @@ import pytest
 from qtpy_ai_sidecar import hardware
 
 
-@pytest.mark.parametrize('gpu, repo', [(24, 'Qwen3.8-27B'), (20, 'Qwen3.8-27B'), (12, 'Qwen3.5-9B'),
+@pytest.mark.parametrize('gpu, repo', [(24, 'Qwen3.8-27B'), (20, 'Qwen3.8-27B'), (12, 'Ternary-Bonsai-2.5-27B'),
                                        (8, 'Qwen3.5-9B'), (6, 'Qwen3.5-4B'), (None, 'Qwen3.5-4B')])
 def test_graphics_memory_picks_the_model(gpu, repo):
     got, why = hardware.recommended_model(gpu_gib=gpu)
-    assert got == f'lmstudio-community/{repo}-GGUF', (gpu, got)
+    assert got.endswith(f'/{repo}-GGUF'), (gpu, got)        # Bonsai is prism-ml's
     assert ('(no graphics card found)' in why) == (gpu is None)
     assert gpu is None or f'this computer: {gpu} GB' in why
 
@@ -28,7 +28,7 @@ def test_the_dialog_starts_on_the_recommended_model_and_its_q4_k_m(monkeypatch):
                         lambda: ('lmstudio-community/Qwen3.8-27B-GGUF', 'Qwen3.8 27B (this computer: 24 GB)'))
     dialog = library.LibraryDialog(config=object())
     repos = [dialog.repositories.itemText(i) for i in range(dialog.repositories.count())]
-    assert repos[0] == 'lmstudio-community/Qwen4-35B-A3B-GGUF' and len(repos) == 4
+    assert repos[0] == 'lmstudio-community/Qwen4-35B-A3B-GGUF' and len(repos) == 5
     assert dialog.repositories.currentText() == 'lmstudio-community/Qwen3.8-27B-GGUF'
     assert dialog.query.text() == 'Qwen3.8-27B-GGUF' and '24 GB' in dialog.recommendation.text()
     files = [{'name': n, 'size': 2**30} for n in ('m-Q8_0.gguf', 'm-Q4_K_M.gguf', 'm-Q6_K.gguf')]

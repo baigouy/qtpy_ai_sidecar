@@ -331,7 +331,8 @@ def pick_model(items, recommended):
         for each in [repo] + [old for old, new in hardware.RETIRED.items() if new == repo]:
             mine = [(n, p) for n, p in pairs if is_model(n, each)]
             if mine:
-                return sorted(mine, key=lambda np: ('q4_k_m' not in np[0].lower(), np[0]))[0][1]
+                order = hardware.file_order(each)
+                return sorted(mine, key=lambda np: order(np[0]))[0][1]
     return None
 
 
@@ -500,7 +501,9 @@ def run_plan(config, p, emit=lambda progress: None, cancel=None, say=lambda text
             raise RuntimeError(f'Could not reach Hugging Face to download the model ({exc}). '
                                'Check the internet connection, or use a model already on this computer.') from exc
         main = [f for f in files if not f['name'].lower().startswith('mmproj')]
-        item = sorted(main, key=lambda f: ('q4_k_m' not in f['name'].lower(), f['size']))[0]
+        # the preferred file (Bonsai: the Q2_0 tested), else Q4_K_M, never -mtp, the smallest
+        order = hardware.file_order(p['download_model'])
+        item = sorted(main, key=lambda f: (order(f['name'])[:3], f['size']))[0]
         projectors = sorted((f for f in files if f['name'].lower().startswith('mmproj')), key=lambda f: f['size'])
         say(f"Downloading the model {item['name']} ({item['size'] / 1024**3:.1f} GB)…")
         model = downloads.download_model(item, storage, emit, cancel)

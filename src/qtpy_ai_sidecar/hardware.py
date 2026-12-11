@@ -14,6 +14,11 @@ LOCAL_MODELS = [
      'Qwen4 35B-A3B: best and fastest, needs about 20 GB of graphics memory and 32 GB of system memory', 20),
     # kept by the user 2026-12-08 over Muse-Glimmer 30B (file-MCP suite 50/50 vs 48/50)
     ('lmstudio-community/Qwen3.8-27B-GGUF', 'Qwen3.8 27B: best results, needs about 20 GB of graphics memory', 20),
+    # user 2026-12-11: the 12 GB model. File-MCP suite 49/50 at 37 s per request, the fastest
+    # local model so far; a ternary 27B (Qwen3.5 base) of 7 GB, 11.7 GB in use with the 64k
+    # context. 11.5: a "12 GB" card reports a little under 12 GiB. Too slow on the processor alone
+    ('prism-ml/Ternary-Bonsai-2.5-27B-GGUF',
+     'Bonsai 2.5 27B (ternary): fast, about 12 GB of graphics memory', 11.5),
     ('lmstudio-community/Qwen3.5-9B-GGUF', 'Qwen3.5 9B: single requests, about 8 GB of graphics memory', 8),
     ('lmstudio-community/Qwen3.5-4B-GGUF', 'Qwen3.5 4B: small graphics cards or no graphics card (slow)', 0),
 ]
@@ -23,13 +28,30 @@ RETIRED = {}
 # system memory a model also needs (GiB; total as the system reports it, so a "32 GB" computer
 # shows about 31); on Apple Silicon, the unified memory it needs instead of the graphics memory
 SYSTEM_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 28}
-UNIFIED_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 42}
+# Bonsai: never suggested on Apple Silicon (its ternary Q2_0 untested on Metal; only an NVIDIA
+# card was measured, the processor alone is far too slow)
+UNIFIED_MEMORY = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 42, 'prism-ml/Ternary-Bonsai-2.5-27B-GGUF': 10**6}
 # what llama.cpp must know to read the model (GGUF general.architecture, tokenizer.ggml.pre):
 # checked before a model is downloaded, against the llama.cpp builds on this computer
-MODEL_NAMES = {'lmstudio-community/Qwen4-35B-A3B-GGUF': ('qwen4exp', 'qwen4')}
+MODEL_NAMES = {'lmstudio-community/Qwen4-35B-A3B-GGUF': ('qwen4exp', 'qwen4'),
+               'prism-ml/Ternary-Bonsai-2.5-27B-GGUF': ('qwen35', 'qwen35')}
+# the file to use when a repository has no Q4_K_M (the one tested; never the -mtp variants)
+PREFERRED_FILE = {'prism-ml/Ternary-Bonsai-2.5-27B-GGUF': 'Ternary-Bonsai-2.5-27B-Q2_0.gguf'}
 # approximate download (Q4_K_M model + its vision projector), GB
 DOWNLOAD_GB = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 37, 'lmstudio-community/Qwen3.8-27B-GGUF': 18,
+               'prism-ml/Ternary-Bonsai-2.5-27B-GGUF': 8,
                'lmstudio-community/Qwen3.5-9B-GGUF': 7, 'lmstudio-community/Qwen3.5-4B-GGUF': 3}
+
+
+def file_order(repo):
+    """Sort key for a repository's model files: its preferred file first, then Q4_K_M, then
+    any file without -mtp (slower here), then by name."""
+    preferred = PREFERRED_FILE.get(repo, '').lower()
+
+    def key(name):
+        n = str(name).lower()
+        return (n != preferred, 'q4_k_m' not in n, '-mtp' in n, n)
+    return key
 
 
 def gpu_memory_gib():

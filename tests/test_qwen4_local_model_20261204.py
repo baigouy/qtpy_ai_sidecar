@@ -108,7 +108,7 @@ def test_a_model_to_download_is_checked_against_llama_cpp_too(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize('gpu, ram, repo', [(24, 31.4, QWEN4), (24, 16, Q27), (24, None, Q27), (20, 64, QWEN4),
-                                            (16, 64, 'lmstudio-community/Qwen3.5-9B-GGUF')])
+                                            (16, 64, 'prism-ml/Ternary-Bonsai-2.5-27B-GGUF')])
 def test_qwen4_is_suggested_when_the_computer_has_the_memory(gpu, ram, repo):
     assert hardware.recommended_model(gpu_gib=gpu, ram_gib=ram)[0] == repo
 
