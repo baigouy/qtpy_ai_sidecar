@@ -64,3 +64,10 @@ def pytest_sessionstart(session):
     marker=Path(__file__).resolve().parents[1]/'validation/pyfigures/CLAUDE_ACTIVE_RUN.json'
     if marker.exists():
         pytest.exit('Claude Qt/model run is active. Wait until CLAUDE_ACTIVE_RUN.json is removed.',returncode=4)
+
+
+@pytest.fixture(autouse=True)
+def no_prism_build_from_the_home_folder(monkeypatch):
+    """plan() looks for a PrismML llama.cpp in the home folder: never the real one in tests."""
+    from qtpy_ai_sidecar import discover
+    monkeypatch.setattr(discover, "prism_folders", lambda: [])

@@ -31,6 +31,27 @@ def test_other_repositories_still_prefer_q4_k_m():
     assert sorted(['Qwen3.5-9B-Q8_0.gguf', 'Qwen3.5-9B-Q4_K_M.gguf'], key=order)[0] == 'Qwen3.5-9B-Q4_K_M.gguf'
 
 
+def test_its_image_reader_is_never_taken_for_the_model(tmp_path):
+    """Bonsai names it '...-mmproj-BF16.gguf'; local_models gives names without .gguf."""
+    folder = tmp_path / 'prism-ml' / 'Ternary-Bonsai-2.5-27B-GGUF'
+    folder.mkdir(parents=True)
+    for n in ('Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf', 'Ternary-Bonsai-2.5-27B-Q2_0.gguf'):
+        (folder / n).write_bytes(b'GGUF')
+    found = discover.find_models([tmp_path])
+    assert [p.name for p in found] == ['Ternary-Bonsai-2.5-27B-Q2_0.gguf']
+    stems = [(p.stem, p) for p in folder.iterdir()]
+    assert discover.pick_model(stems, BONSAI).name == 'Ternary-Bonsai-2.5-27B-Q2_0.gguf'
+
+
+def test_its_smallest_image_reader_is_loaded(tmp_path):
+    from qtpy_ai_sidecar.runtime import vision_projector
+    model = tmp_path / 'Ternary-Bonsai-2.5-27B-Q2_0.gguf'
+    model.write_bytes(b'GGUF')
+    (tmp_path / 'Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf').write_bytes(b'x' * 900)
+    (tmp_path / 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf').write_bytes(b'x' * 600)
+    assert vision_projector({'model': str(model)}).name == 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf'
+
+
 def test_bonsai_architecture_is_checked_against_llama_cpp():
     assert hardware.MODEL_NAMES[BONSAI] == ('qwen35', 'qwen35')
     assert hardware.DOWNLOAD_GB[BONSAI] == 8

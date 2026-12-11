@@ -128,7 +128,9 @@ def vision_projector(settings, context_tokens=0):
     if not model.name:
         return None
     try:
-        found = sorted(model.parent.glob('mmproj*.gguf'))
+        # 'mmproj-...' or '...-mmproj-BF16.gguf' (Bonsai); the smallest (Bonsai: Q8_0, 0.6 GB
+        # instead of 0.9 for BF16), as the download takes
+        found = sorted(model.parent.glob('*mmproj*.gguf'), key=lambda p: (p.stat().st_size, p.name))
     except OSError:
         return None
     return found[0] if found else None
@@ -361,6 +363,10 @@ class OwnedLlama:
             # said a few lines before the end (2026-12-04: the last ones were "exiting due to model loading error")
             why = ('This llama.cpp is too old for this model. Set the model up again with the Model button: '
                    'it offers to download a newer llama.cpp.')
+        elif any('invalid ggml type' in line.lower() for line in lines):
+            # 2026-12-11: Bonsai's 1-bit PTQ1_0 file (type 143) in an official / LM Studio build
+            why = ("This model file uses a format this llama.cpp does not know (Bonsai's 1-bit files need "
+                   "PrismML's own llama.cpp). Choose the model's Q2_0 file, or another model.")
         elif 'failed to load model' in low:
             why = 'This llama.cpp cannot read this model (too old for it, or not a supported model).'
         else:

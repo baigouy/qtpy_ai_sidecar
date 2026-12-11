@@ -193,6 +193,42 @@ def reads_model(executable, names):
     return all(_knows(data, n) for n in wanted)
 
 
+def reads_prism(executable):
+    """This llama.cpp is PrismML's: it knows the 1-bit ternary type of Bonsai's smallest file
+    (written in its ggml library; the official builds do not have it)."""
+    executable = Path(executable)
+    for folder in (executable.parent, executable.parent.parent / 'lib'):
+        try:
+            files = [p for p in folder.iterdir() if p.name.lower().startswith(('ggml-base', 'libggml-base'))]
+        except OSError:
+            continue
+        for p in files:
+            try:
+                if b'ptq1_0\x00' in p.read_bytes():
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def prism_folders():
+    """Where a PrismML llama.cpp unpacked by hand may be: folders of the home folder with
+    'prism' in their name (e.g. ~/llama_prism)."""
+    try:
+        return [p for p in HOME.iterdir() if p.is_dir() and 'prism' in p.name.lower()]
+    except OSError:
+        return []
+
+
+def find_prism_runtime(storage=None):
+    """A working PrismML llama-server already on this computer (never downloaded), else None."""
+    candidates = find_runtimes(runtime_folders(storage) + prism_folders())
+    for executable in sorted(candidates, key=lambda p: tuple(-v for v in _version(p))):
+        if reads_prism(executable) and works(executable)[0]:
+            return executable
+    return None
+
+
 def fits_by_itself(executable):
     """This llama.cpp can fit a model in the graphics memory by itself (its --fit, on by default
     but only when -ngl is not given): a model larger than the graphics memory then keeps part
@@ -231,7 +267,7 @@ def _walk(folders, match, depth=6):
 
 def find_models(folders):
     """Single-file GGUF models (not vision projectors, not split sets)."""
-    return _walk(folders, lambda f: f.lower().endswith('.gguf') and not f.lower().startswith('mmproj')
+    return _walk(folders, lambda f: f.lower().endswith('.gguf') and not hardware.is_projector(f)
                  and not re.search(r'-\d{5}-of-\d{5}\.gguf$', f, re.I))
 
 
@@ -319,19 +355,21 @@ def _named(item):
     return item.name, item
 
 
-def pick_model(items, recommended):
+def pick_model(items, recommended, prism=False):
     """The recommended model, else the next smaller one of the list (never a larger one: it
     would not fit); Q4_K_M preferred. A retired model (hardware.RETIRED) already here stands in
-    for the one that replaced it. None when none of the list is there."""
+    for the one that replaced it. None when none of the list is there. `prism`: a PrismML
+    llama.cpp is here, so the files only it reads may be used (else they are left out)."""
     names = [repo for repo, _label, _need in hardware.LOCAL_MODELS]
     recommended = hardware.RETIRED.get(recommended, recommended)
     start = names.index(recommended) if recommended in names else 0
     pairs = [_named(i) for i in items]
     for repo in names[start:]:
         for each in [repo] + [old for old, new in hardware.RETIRED.items() if new == repo]:
-            mine = [(n, p) for n, p in pairs if is_model(n, each)]
+            mine = [(n, p) for n, p in pairs if is_model(n, each) and not hardware.is_projector(n)
+                    and (prism or not hardware.needs_prism(n))]
             if mine:
-                order = hardware.file_order(each)
+                order = hardware.file_order(each, prism)
                 return sorted(mine, key=lambda np: order(np[0]))[0][1]
     return None
 
@@ -431,14 +469,16 @@ def plan(config, model=None, name=None, say=lambda text: None, fetch=False):
     storage = config.storage()
     recommended, why, gpu, mac = recommendation()
     out = {'model': None, 'name': name, 'executable': None, 'download_model': None,
-           'download_runtime': None, 'better': None, 'notes': [], 'why': why, 'problems': []}
+           'download_runtime': None, 'better': None, 'notes': [], 'why': why, 'problems': [], 'prism': None}
+    prism = None if mac else find_prism_runtime(storage)     # used only when already here
+    out['prism'] = prism
     if model is not None:
         out['model'] = Path(model)
         out['notes'].append(f'{name or Path(model).stem} from {where(model)}')
     else:
         say('Looking for models on this computer…')
         models = local_models(storage)
-        best = None if fetch else pick_model(models, recommended)
+        best = None if fetch else pick_model(models, recommended, prism=bool(prism))
         if best is None:
             out['download_model'] = recommended
         else:
@@ -447,6 +487,16 @@ def plan(config, model=None, name=None, say=lambda text: None, fetch=False):
             out['notes'].append(f"{out['name']} found in {where(best)}")
             if not is_model(_named(next((m for m in models if m['path'] == best), best))[0], recommended):
                 out['better'] = recommended
+    wants_prism = (hardware.needs_prism(Path(out['model']).name) if out['model'] is not None
+                   else bool(prism) and out['download_model'] in hardware.PRISM_FILE)
+    if wants_prism:
+        if prism is None:
+            out['problems'].append(f"{Path(out['model']).name}: only PrismML's llama.cpp reads this file, "
+                                   'and it is not on this computer')
+        else:
+            out['executable'] = prism
+            out['notes'].append(f"PrismML's llama.cpp found in {where(prism)} (it reads the 1-bit file)")
+            return out
     say('Checking llama.cpp on this computer…')
     names = model_names(out['model']) if out['model'] else hardware.MODEL_NAMES.get(out['download_model'])
     too_old = []           # (folder of builds, version): its older builds are too old as well
@@ -500,11 +550,13 @@ def run_plan(config, p, emit=lambda progress: None, cancel=None, say=lambda text
         except Exception as exc:
             raise RuntimeError(f'Could not reach Hugging Face to download the model ({exc}). '
                                'Check the internet connection, or use a model already on this computer.') from exc
-        main = [f for f in files if not f['name'].lower().startswith('mmproj')]
+        main = [f for f in files if not hardware.is_projector(f['name'])]
         # the preferred file (Bonsai: the Q2_0 tested), else Q4_K_M, never -mtp, the smallest
-        order = hardware.file_order(p['download_model'])
-        item = sorted(main, key=lambda f: (order(f['name'])[:3], f['size']))[0]
-        projectors = sorted((f for f in files if f['name'].lower().startswith('mmproj')), key=lambda f: f['size'])
+        prism = bool(p.get('prism')) and p['executable'] == p.get('prism')
+        main = [f for f in main if prism or not hardware.needs_prism(f['name'])]
+        order = hardware.file_order(p['download_model'], prism)
+        item = sorted(main, key=lambda f: (order(f['name'])[:4], f['size']))[0]
+        projectors = sorted((f for f in files if hardware.is_projector(f['name'])), key=lambda f: f['size'])
         say(f"Downloading the model {item['name']} ({item['size'] / 1024**3:.1f} GB)…")
         model = downloads.download_model(item, storage, emit, cancel)
         if projectors:           # lets the model see the figure previews

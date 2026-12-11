@@ -3,6 +3,7 @@ or, on Apple Silicon, its unified memory. Nothing is sent anywhere."""
 import os
 import platform
 import shutil
+from pathlib import Path
 import subprocess
 
 # repository, label, the memory it needs to run with the chat's 64k context (GiB, Q4_K_M)
@@ -43,14 +44,42 @@ DOWNLOAD_GB = {'lmstudio-community/Qwen4-35B-A3B-GGUF': 37, 'lmstudio-community/
                'lmstudio-community/Qwen3.5-9B-GGUF': 7, 'lmstudio-community/Qwen3.5-4B-GGUF': 3}
 
 
-def file_order(repo):
-    """Sort key for a repository's model files: its preferred file first, then Q4_K_M, then
-    any file without -mtp (slower here), then by name."""
-    preferred = PREFERRED_FILE.get(repo, '').lower()
+# Bonsai's 1-bit file (PTQ1_0) and PQ2_0 use ggml types only PrismML's own llama.cpp knows
+# (type 143: "invalid ggml type" in the official and LM Studio builds). With that build: 1.4 GB
+# less graphics memory than the Q2_0 file at the same context (2026-12-11, 4 slots: 11.9 vs
+# 13.3 GB at 64k, 13.6 vs 15.0 at 90k). The sidecar never downloads that llama.cpp; it uses
+# it, with the 1-bit file, only when the build is already on the computer (user 2026-12-11)
+PRISM_FILE = {'prism-ml/Ternary-Bonsai-2.5-27B-GGUF': 'Ternary-Bonsai-2.5-27B-PTQ1_0.gguf'}
+PRISM_TYPES = ('ptq1_0', 'pq2_0')
+
+
+def is_projector(name):
+    """A vision projector (image reader), not a model: 'mmproj-...' (Qwen, LM Studio) or
+    '...-mmproj-BF16.gguf' (Bonsai, 2026-12-11: taken for the model, and never loaded as the
+    image reader, while only 'mmproj*' names were looked for)."""
+    return 'mmproj' in Path(str(name)).name.lower()
+
+
+def _stem(name):
+    n = Path(str(name)).name.lower()
+    return n[:-5] if n.endswith('.gguf') else n
+
+
+def needs_prism(name):
+    """A model file only PrismML's llama.cpp reads (by its name)."""
+    n = str(name).lower()
+    return any(t in n for t in PRISM_TYPES)
+
+
+def file_order(repo, prism=False):
+    """Sort key for a repository's model files: its preferred file first (with a PrismML
+    llama.cpp here: its 1-bit file), then Q4_K_M, then any file without -mtp (slower here),
+    then by name. Files only PrismML's llama.cpp reads come last without it (callers drop them)."""
+    preferred = _stem((PRISM_FILE if prism else {}).get(repo) or PREFERRED_FILE.get(repo, ''))
 
     def key(name):
-        n = str(name).lower()
-        return (n != preferred, 'q4_k_m' not in n, '-mtp' in n, n)
+        n = _stem(name)          # a file name or a model name without .gguf (local_models)
+        return (needs_prism(n) and not prism, n != preferred, 'q4_k_m' not in n, '-mtp' in n, n)
     return key
 
 
