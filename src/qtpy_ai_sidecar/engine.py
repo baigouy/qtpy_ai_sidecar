@@ -134,7 +134,7 @@ class Engine:
     # compacts always, which tested best overall.
     def _tight(self, extra=()):
         estimate = size_estimate(self.messages + list(extra)) + self.config.output_tokens
-        return estimate > getattr(self.config, 'compact_from', 0.0) * self.config.context_tokens
+        return estimate > getattr(self.config, 'compact_from', 0.0) * self.config.usable_context()
 
     def _outgoing(self, extra=()):
         if not getattr(self.config, 'compact_history', True) or not self._tight(extra):
@@ -166,7 +166,7 @@ class Engine:
 
     def _document_limit(self, content):
         """*content* (a whole document) cut to what the context still holds."""
-        free = (self.config.context_tokens - self.config.output_tokens
+        free = (self.config.usable_context() - self.config.output_tokens
                 - self._tokens(self._outgoing()) - 4000)       # tool schemas, guidance, the answer's turn
         room = max(24000, int(free * DOCUMENT_CHARS_PER_TOKEN / getattr(self, '_token_ratio', 1.0)))
         if len(content) <= room:
@@ -203,7 +203,7 @@ class Engine:
 
     def context(self, emit, messages=None):
         # the meter counts what is really sent (the MCP guidance included), as the guard does
-        emit('context', {'estimated_tokens': size_estimate(self.messages if messages is None else messages), 'context_tokens': self.config.context_tokens,
+        emit('context', {'estimated_tokens': size_estimate(self.messages if messages is None else messages), 'context_tokens': self.config.usable_context(),
                          'output_tokens': self.config.output_tokens})
 
     async def _finalize_reply(self,text,answer,state,emit):
@@ -304,14 +304,14 @@ class Engine:
         if self.config.provider == 'local':
             # a whole document is left out of this count: compressing would only drop it
             dialogue = [m for m in self._outgoing() if not whole_document(m)]
-            if self._tokens(dialogue) + self.config.output_tokens > 0.6 * self.config.context_tokens:
+            if self._tokens(dialogue) + self.config.output_tokens > 0.6 * self.config.usable_context():
                 try:
                     await self.compact(emit)
                 except Exception as exc:          # Compress stays available by hand
                     self.record('compression_failed', str(exc), emit)
-            if self._tokens(self._outgoing()) + self.config.output_tokens > self.config.context_tokens:
+            if self._tokens(self._outgoing()) + self.config.output_tokens > self.config.usable_context():
                 raise ValueError(f'The conversation no longer fits the local model\'s context '
-                                 f'({self.config.context_tokens:,} tokens), even compressed. Start a new '
+                                 f'({self.config.usable_context():,} tokens), even compressed. Start a new '
                                  'conversation, or raise Context tokens in the gear settings if the graphics '
                                  'memory allows it. No edit submitted.')
         self.messages.append({'role': 'user', 'content': text})
@@ -433,9 +433,9 @@ class Engine:
                     # (user 2026-11-23: Mistral Large 4, 1M tokens, was stopped at ~55k by the 64k
                     # left from a local model)
                     if self.config.provider == 'local' and \
-                            self._tokens(messages) + self.config.output_tokens > self.config.context_tokens:
+                            self._tokens(messages) + self.config.output_tokens > self.config.usable_context():
                         raise ValueError(f'This request no longer fits the local model\'s context '
-                                         f'({self.config.context_tokens:,} tokens). Press Compress, start a new '
+                                         f'({self.config.usable_context():,} tokens). Press Compress, start a new '
                                          'conversation, or raise Context tokens in the gear settings if the '
                                          'graphics memory allows it.')
                     if getattr(self, '_continue_after_limit', False):

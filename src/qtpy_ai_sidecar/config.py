@@ -187,6 +187,12 @@ class Config:
         self.storage().mkdir(parents=True, exist_ok=True)
         (self.storage() / 'performance.json').write_text(json.dumps(value, indent=2), encoding='utf-8')
 
+    def usable_context(self):
+        """The context a conversation may fill: the setting, or less when the shared local model
+        server holds a smaller pool (context_cap, set while using it; never saved)."""
+        cap = getattr(self, 'context_cap', 0)
+        return min(self.context_tokens, cap) if cap else self.context_tokens
+
     def storage(self):
         if self.state_dir:
             return Path(self.state_dir).expanduser().resolve()

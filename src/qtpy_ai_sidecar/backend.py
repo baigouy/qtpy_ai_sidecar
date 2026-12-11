@@ -421,7 +421,7 @@ class ModelClient:
                     # "one step may use at most 8,192 tokens" and "Continue" did nothing)
                     prompt = (usage or {}).get('prompt_tokens')
                     raise ContextFull(f'The conversation filled the model\'s context ({prompt} + {written} tokens'
-                                      f' of {self.config.context_tokens}). No partial tool call executed. Use Compress.')
+                                      f' of {self.config.usable_context()}). No partial tool call executed. Use Compress.')
                 raise OutputLimitReached(f'Model reached its {limit}-token output limit. No partial tool call executed. Earlier edits may remain.', limit)
             raw_qwen = self.runtime is not None and self.runtime.raw_qwen
             if raw_qwen:

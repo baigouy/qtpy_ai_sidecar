@@ -56,8 +56,8 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr('qtpy_ai_sidecar.discover.fits_by_itself', lambda exe: True)
     started = []
 
-    def app(model=models[0], **settings):
-        config = Config(state_dir=str(tmp_path), provider='local',
+    def app(model=models[0], context=65536, **settings):
+        config = Config(state_dir=str(tmp_path), provider='local', context_tokens=context,
                         runtime=dict(executable=str(executable), model=str(model), mmproj='off', **settings))
         owned = runtime.OwnedLlama(config)
         started.append(owned)
@@ -98,7 +98,7 @@ def test_second_application_uses_the_first_ones_server(setup):
     assert (url1, key1) == (url2, key2) and len(commands) == 1
     command = commands[0]
     assert command[command.index('-np') + 1] == str(shared_server.DEFAULT_SLOTS) and '-kvu' in command
-    assert int(command[command.index('-c') + 1]) == first.config.context_tokens * runtime.SHARED_CONTEXT_SLOTS
+    assert int(command[command.index("-c") + 1]) == 65536
 
 
 def test_server_lives_while_any_application_uses_it_and_stops_with_the_last(setup):
@@ -180,3 +180,22 @@ def test_identity_ignores_port_key_context_and_slots():
     a = ['x', '-m', 'm', '--port', '1', '--api-key', 'k', '-c', '100', '-np', '1', '--jinja']
     b = ['x', '-m', 'm', '--port', '2', '--api-key', 'j', '-c', '200', '-np', '4', '--jinja']
     assert shared_server.identity(a) == shared_server.identity(b) == ['x', '-m', 'm', '--jinja']
+
+
+def test_opening_order_does_not_matter_small_context_first(setup):
+    """The first app has 32k: the pool is still 64k, so a 64k app joins too."""
+    app, commands, _ = setup
+    small, large = app(context=32768), app(context=65536)
+    assert ensure(small) == ensure(large) and len(commands) == 1
+    assert large.config.usable_context() == 65536 and small.config.usable_context() == 32768
+
+
+def test_app_with_a_larger_context_uses_the_pool_instead_of_a_second_copy(setup):
+    app, commands, _ = setup
+    first, big = app(context=65536), app(context=100000)
+    assert ensure(first) == ensure(big) and len(commands) == 1
+    assert big.config.usable_context() == 65536 and big.config.context_tokens == 100000   # setting unchanged
+    from dataclasses import asdict
+    assert 'context_cap' not in asdict(big.config)                                         # never saved
+    big.stop()
+    assert big.config.usable_context() == 100000

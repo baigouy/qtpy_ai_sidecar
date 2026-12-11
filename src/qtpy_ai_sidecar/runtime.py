@@ -96,6 +96,9 @@ KV_CACHE_TYPES = ('f16', 'q8_0', 'q4_0')
 # a 128k pool 17.5 GB, too much for a 12 GB card. An idle slot's conversation goes to the system
 # memory (llama.cpp's --cache-ram) when the pool is needed and comes back when that app asks again
 SHARED_CONTEXT_SLOTS = 1
+# the smallest shared pool, whatever the first application's own context: the applications
+# then share whichever opens first (64k: what the automatic set-up gives a 27B model)
+SHARED_MIN_CONTEXT = 65536
 
 
 def kv_cache_type(settings, context_tokens):
@@ -246,8 +249,10 @@ class OwnedLlama:
 
     def shared_context(self):
         """The shared server's memory pool, in tokens: SHARED_CONTEXT_SLOTS conversations of
-        this application's size (settings['shared_context'] to change it)."""
-        return int(self.config.runtime.get('shared_context') or self.config.context_tokens * SHARED_CONTEXT_SLOTS)
+        this application's size, at least SHARED_MIN_CONTEXT (settings['shared_context'] to
+        change it)."""
+        return int(self.config.runtime.get('shared_context')
+                   or max(self.config.context_tokens * SHARED_CONTEXT_SLOTS, SHARED_MIN_CONTEXT))
 
     async def _healthy(self, url, key):
         try:
@@ -273,15 +278,20 @@ class OwnedLlama:
             shared_server.close_job(job)
             return False
         wanted = shared_server.identity(self.command(executable, model, 0, ''))
-        if entry.get('identity') != wanted or entry.get('context', 0) < self.config.context_tokens:
+        if entry.get('identity') != wanted:
             shared_server.close_job(job)
             self._shared_in_use_by_others = True
             return False
         self.job, self.shared = job, entry
         self.url, self.key = entry['url'], entry['key']
+        # a pool smaller than this application's context: it uses the pool rather than a second
+        # copy of the model (its conversation is compressed sooner); the setting is unchanged
+        pool = int(entry.get('context') or 0)
+        self.config.context_cap = pool if 0 < pool < self.config.context_tokens else 0
         async with httpx.AsyncClient(timeout=3) as client:
             await self._read_template(client)
-        emit('status', 'Local model ready (shared with another application)')
+        emit('status', 'Local model ready (shared with another application'
+             + (f', {self.config.context_cap:,}-token context)' if self.config.context_cap else ')'))
         return True
 
     async def _start(self, executable, model, cancel, emit, shared):
@@ -370,6 +380,7 @@ class OwnedLlama:
             from . import shared_server
             shared_server.close_job(self.job)
             self.job = self.shared = None
+            self.config.context_cap = 0
         if self.process and self.process.poll() is None:
             self.process.terminate()
             try:
