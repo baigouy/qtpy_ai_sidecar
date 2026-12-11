@@ -1,6 +1,7 @@
 """Bonsai's 1-bit file (PTQ1_0) needs PrismML's own llama.cpp. The sidecar uses that build, with
 that file, only when the build is already on the computer; it never downloads it, and without it
 the 1-bit files are never chosen (user 2026-12-11)."""
+import sys
 from pathlib import Path
 
 from qtpy_ai_sidecar import discover, hardware
@@ -13,9 +14,11 @@ PTQ1 = 'Ternary-Bonsai-2.5-27B-PTQ1_0.gguf'
 
 def build(folder, prism):
     folder.mkdir(parents=True)
-    (folder / 'llama-server.exe').write_bytes(b'')
+    exe = folder / ('llama-server.exe' if sys.platform == 'win32' else 'llama-server')   # what find_runtimes looks for
+    exe.write_bytes(b'')
+    exe.chmod(0o755)
     (folder / 'ggml-base.dll').write_bytes(b'\0q2_0\0' + (b'ptq1_0\0pq2_0\0' if prism else b''))
-    return folder / 'llama-server.exe'
+    return exe
 
 
 def models(tmp_path, *names):
