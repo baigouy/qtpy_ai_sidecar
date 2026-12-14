@@ -33,9 +33,10 @@ def main():
     from qtpy.QtWidgets import QApplication, QMainWindow
     from qtpy.QtCore import Qt
     from .widgets import AssistantDock
-    from .branding import initialize_standalone, application_icon
+    from .branding import initialize_standalone, application_icon, install_window_fixes
     initialize_standalone()
     app = QApplication(sys.argv[:1])
+    install_window_fixes(app)
     app.setApplicationName('QtPy AI Sidecar')
     app.setWindowIcon(application_icon())
     window = QMainWindow()
