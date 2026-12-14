@@ -98,6 +98,9 @@ def panel_qss(t):
         QScrollArea > QWidget > QWidget {{background:transparent;}}
         QFrame[role="assistant"] {{background:{t['base']};border:1px solid {t['border']};border-radius:12px;}}
         QFrame[role="user"] {{background:{t['accent_soft']};border:1px solid {t['border']};border-radius:12px;}}
+        QFrame[compact="true"] {{border-radius:8px;}}
+        QLabel#roleBadge {{color:{t['muted']};background:{t['base']};border:1px solid {t['border']};border-radius:9px;font-size:8pt;font-weight:600;}}
+        QLabel#roleBadge[role="user"] {{background:{t['accent_soft']};}}
         QFrame#bubbleHeader, QFrame#bubbleActions {{background:transparent;border:0;}}
         QLabel#bubbleTitle {{color:{t['muted']};font-weight:600;background:transparent;}}
         QTextBrowser {{background:transparent;border:0;color:{t['text']};}}'''

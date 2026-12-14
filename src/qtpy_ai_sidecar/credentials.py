@@ -34,7 +34,7 @@ def key_state(config):
     The key itself is not returned."""
     from .providers import BUILTIN
     custom_or_compatible = config.provider == 'compatible' or config.provider not in BUILTIN
-    if config.provider == 'local' or (custom_or_compatible and not config.api_key_env
+    if config.provider in ('local', 'relay') or (custom_or_compatible and not config.api_key_env
                                       and urlsplit(config.base_url).hostname in ('127.0.0.1', 'localhost', '::1')):
         return None
     try:
@@ -63,7 +63,7 @@ def get_key(config):
         if not value:
             raise ValueError('Missing credential environment variable: ' + config.api_key_env)
         return value
-    if config.provider == 'local':
+    if config.provider in ('local', 'relay'):        # the developer relay takes no key
         return None
     from .providers import BUILTIN
     if (config.provider == 'compatible' or config.provider not in BUILTIN) \

@@ -278,6 +278,10 @@ class ModelClient:
         if self.config.provider == 'anthropic':
             from .anthropic_backend import complete
             return await complete(self.config, messages, tools, cancel, emit, max_tokens, self.secret_sink)
+        if self.config.provider == 'relay':
+            from . import relay
+            base_url = relay.ensure_running(relay.folder_for(self.config), base_url)
+            emit('status', 'Waiting for the developer relay: answer with python -m qtpy_ai_sidecar.relay')
         if self.runtime:
             url, key = await self.runtime.ensure(cancel, emit)
             base_url = url + '/v1'

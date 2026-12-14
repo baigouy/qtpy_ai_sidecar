@@ -147,6 +147,19 @@ Twenty-one tools, all passed directly. A confirmation not answered within about 
 
 **Test** embeds one sentence with the settings shown. An index built with one model can only be searched with that model, so a host should record `Embedder.model_id` beside its vectors (litsearch does, and refuses a mismatch with a clear message). For a host: `from qtpy_ai_sidecar import embeddings; e = embeddings.configured()` gives `None` when off, else `e.embed(texts)` (synchronous, batched, retried on HTTP 429/5xx); `e.describe(jpeg_bytes, prompt)` returns the vision model's text, `e.vision_id` names that model (`''` when there is none).
 
+## Developer relay
+
+For debugging an application's tools, the chat's "model" can be a person or a coding agent: no API call, no key. Set `QTPY_AI_SIDECAR_RELAY=1` to list **Developer relay (answered by Claude Code)** among the providers, and raise the generation timeout under Performance. The panel serves an OpenAI-compatible endpoint on `127.0.0.1:8765`; each request is written to `relay/inbox` in the application's sidecar folder and waits for an answer. The panel says the conversation leaves the application, since whoever answers reads it, tool results included.
+
+```
+python -m qtpy_ai_sidecar.relay wait  FOLDER          # the waiting (or next) request
+python -m qtpy_ai_sidecar.relay show  FOLDER [N]      # a request again
+python -m qtpy_ai_sidecar.relay reply FOLDER N FILE   # FILE: {"content": "...", "tool_calls": [{"name": "...", "arguments": {}}]}
+python -m qtpy_ai_sidecar.relay serve FOLDER [PORT]   # a standalone server, which the panel then uses
+```
+
+The server takes only `application/json` requests addressed to this computer, so a web page cannot put a request in front of whoever answers. Other programs on the computer can.
+
 ## Local runtime and modest hardware
 
 The sidecar owns only the llama-server process it starts. It never stops other servers or changes system GPU drivers. Downloads and updates are explicit. The managed installer selects compatible official Windows ZIPs or macOS/Linux tarballs for x64/ARM64. macOS uses Metal or CPU; Windows/Linux offer Vulkan or CPU. Official Linux binaries require compatible Ubuntu/glibc libraries; users of other distributions can choose a locally built executable.

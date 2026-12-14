@@ -19,6 +19,8 @@ def running(config):
         return 'On this computer · ' + (name or 'no model set up yet')
     from .config import LOOPBACK_HOSTS
     from .discover import server_name
+    if config.provider == 'relay':
+        return f'Developer relay · answered by hand · {config.model}'
     if urlsplit(str(config.base_url or '')).hostname in LOOPBACK_HOSTS:
         return f'Local server · {server_name(config.base_url) or config.base_url} · {config.model}'
     from . import providers

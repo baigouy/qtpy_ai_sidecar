@@ -9,6 +9,7 @@ DEFAULT_REMOTE_NOTICE = ('Online provider ({provider}, {host}): your messages, t
                          'and any images are sent outside this computer, to that provider.')
 LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
 VISION_MODES = ('auto', 'on', 'text', 'none')
+CHAT_LAYOUTS = ('bubbles', 'compact')
 
 
 @dataclass
@@ -55,8 +56,14 @@ class Config:
     # wrong for one that answers with lists of findings (litsearch's paper summaries
     # all became buttons, 2026-11-17); a host sets its default, the user can change it
     list_choices: bool = True
+    # how messages are drawn: 'bubbles' (a title line inside each bubble) or 'compact'
+    # (two letters beside a tight bubble, time in their tooltip: 3-4 times more answers in
+    # the same height, user 2026-12-14). A host sets it; QTPY_AI_SIDECAR_CHAT_LAYOUT overrides.
+    chat_layout: str = 'bubbles'
 
     def __post_init__(self):
+        if self.chat_layout not in CHAT_LAYOUTS:
+            raise ValueError("chat_layout must be 'bubbles' or 'compact'")
         if not 512 <= self.output_tokens < self.context_tokens:
             raise ValueError('output_tokens must be >=512 and smaller than context_tokens')
         if not 10 <= self.generation_timeout_seconds <= 3600:
@@ -87,8 +94,8 @@ class Config:
         from .credentials import validate_endpoint
         validate_endpoint(self.base_url)
         from urllib.parse import urlsplit
-        if self.provider == 'local' and urlsplit(self.base_url).hostname not in ('127.0.0.1', 'localhost', '::1'):
-            raise ValueError('Local mode requires a loopback endpoint; select a remote API provider explicitly')
+        if self.provider in ('local', 'relay') and urlsplit(self.base_url).hostname not in ('127.0.0.1', 'localhost', '::1'):
+            raise ValueError('Local mode and the developer relay require a loopback endpoint; select a remote API provider explicitly')
 
     def online_host(self):
         """The host requests go to when the model is not on this computer, else None.
@@ -96,6 +103,9 @@ class Config:
         A custom provider on a loopback address (a local server) is not online.
         """
         from urllib.parse import urlsplit
+        if self.provider == 'relay':
+            # on this computer, but the conversation goes to whoever answers (Claude Code)
+            return 'the developer relay'
         host = urlsplit(self.base_url).hostname or ''
         if self.provider == 'local' or host in LOOPBACK_HOSTS:
             return None

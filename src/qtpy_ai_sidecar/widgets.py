@@ -3,6 +3,7 @@ import asyncio
 import base64
 import html
 import json
+import os
 import re
 import threading
 import time
@@ -539,6 +540,7 @@ class MessageBrowser(QTextBrowser):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._fitting = False
+        self.min_height = 26                 # compact messages: smaller
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -547,6 +549,29 @@ class MessageBrowser(QTextBrowser):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_text()
+
+    def link_menu(self, pos):
+        """The right-click menu: Qt's (Copy, Copy Link Location...), with "Open link in your
+        browser" first when *pos* is on a web link (user, 2026-12-14). Web links only, as
+        link_clicked: the text comes from the model, and a file: link it wrote (or copied from a
+        page it read) could point at a program, which opening would run."""
+        from qtpy.QtCore import QUrl
+        from qtpy.QtGui import QAction, QDesktopServices
+        menu = self.createStandardContextMenu(pos)
+        href = self.anchorAt(pos)
+        url = QUrl(href) if href else None
+        if url is not None and url.scheme() in ('http', 'https'):
+            first = menu.actions()[0] if menu.actions() else None
+            action = QAction('Open link in your browser', menu)
+            action.triggered.connect(lambda _checked=False, u=url: QDesktopServices.openUrl(u))
+            menu.insertAction(first, action)
+            menu.insertSeparator(first)
+        return menu
+
+    def contextMenuEvent(self, event):
+        menu = self.link_menu(event.pos())
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def style_picks(self):
         """Clickable bold words look like bold text (no link blue/underline),
@@ -576,7 +601,7 @@ class MessageBrowser(QTextBrowser):
         self._fitting = True
         try:
             self.document().setTextWidth(max(60, self.viewport().width()))
-            height = max(26, int(self.document().size().height() + 2 * self.frameWidth() + 2))
+            height = max(getattr(self, 'min_height', 26), int(self.document().size().height() + 2 * self.frameWidth() + 2))
             if self.height() != height:
                 self.setFixedHeight(height)
         finally:
@@ -867,6 +892,20 @@ class AssistantDock(QDockWidget):
         if not self.closed:
             self.message_event.emit(kind, value)
 
+    def chat_layout(self):
+        """'bubbles' or 'compact': QTPY_AI_SIDECAR_CHAT_LAYOUT, else the host's config."""
+        wanted = os.environ.get('QTPY_AI_SIDECAR_CHAT_LAYOUT', '').strip().lower()
+        if wanted in ('bubbles', 'compact'):
+            return wanted
+        return getattr(self.engine.config, 'chat_layout', 'bubbles')
+
+    def role_letters(self, role):
+        """The two letters beside a compact message: 'Me', or the app's first two."""
+        if role == 'user':
+            return 'Me'
+        name = ''.join(c for c in self.engine.config.application if c.isalnum()) or 'AI'
+        return (name[0].upper() + name[1:2].lower()) if len(name) > 1 else name.upper() + 'i'
+
     def add_message(self, role, text):
         frame = QFrame(self.messages.parentWidget())
         frame.setProperty('role', role)
@@ -913,8 +952,46 @@ class AssistantDock(QDockWidget):
         QTimer.singleShot(0, browser.fit_text)
         layout.addWidget(browser)
         row = QHBoxLayout()
-        row.setContentsMargins(65 if role == 'user' else 0, 3, 0 if role == 'user' else 45, 3)
-        row.addWidget(frame, 0, Qt.AlignmentFlag.AlignTop)
+        if self.chat_layout() == 'compact':
+            # two letters beside a tight bubble, the title line gone (time in the tooltip):
+            # 3-4 times more answers in the same height (user 2026-12-14)
+            header.hide()
+            head.removeWidget(copy)
+            layout.setContentsMargins(8, 3, 8, 3)
+            layout.setSpacing(0)
+            frame.setProperty('compact', True)
+            browser.document().setDocumentMargin(1)
+            browser.min_height = 16
+            side = QVBoxLayout()
+            side.setContentsMargins(0, 2, 0, 0)
+            side.setSpacing(0)
+            badge = QLabel(self.role_letters(role))
+            badge.setObjectName('roleBadge')
+            badge.setProperty('role', role)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setFixedSize(22, 18)
+            badge.setToolTip(label.text())
+            side.addWidget(badge, 0, Qt.AlignmentFlag.AlignHCenter)
+            side.addStretch(1)
+            # a small indent still tells questions from answers at a glance (user 2026-12-14)
+            user = role == 'user'
+            row.setContentsMargins(0 if user else 12, 1, 24 if user else 0, 1)
+            row.setSpacing(4)
+            # letters on the speaker's side: yours on the left, the model's on the right
+            # (user 2026-12-14); the copy icon on the other side of the bubble (under the
+            # letters it made one-line answers taller)
+            parts = [side, frame, copy]
+            if not user:
+                parts.reverse()
+            for part in parts:
+                if part is side:
+                    row.addLayout(side)
+                else:
+                    row.addWidget(part, 0, Qt.AlignmentFlag.AlignTop)
+            frame.badge = badge
+        else:
+            row.setContentsMargins(65 if role == 'user' else 0, 3, 0 if role == 'user' else 45, 3)
+            row.addWidget(frame, 0, Qt.AlignmentFlag.AlignTop)
         self.messages.insertLayout(self.messages.count() - 1, row)
         repolish(frame)
         self._follow_tail = True

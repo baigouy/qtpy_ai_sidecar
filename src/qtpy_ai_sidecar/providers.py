@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-BUILTIN = ('local', 'openai', 'anthropic', 'openrouter', 'groq', 'iteracompute', 'nvidia', 'mistral', 'compatible')
+BUILTIN = ('local', 'openai', 'anthropic', 'openrouter', 'groq', 'iteracompute', 'nvidia', 'mistral', 'compatible', 'relay')
 THINKING = ('unsupported', 'llama_cpp', 'reasoning_effort', 'anthropic_adaptive', 'anthropic_budget')
 
 

@@ -8,7 +8,8 @@ PRESETS = {'local': 'http://127.0.0.1:1234/v1', 'openai': 'https://api.openai.co
            'anthropic': 'https://api.anthropic.com/v1', 'openrouter': 'https://openrouter.ai/api/v1',
            'groq': 'https://api.groq.com/openai/v1',
            'iteracompute': 'https://api.iteracompute.com/v1', 'nvidia': 'https://integrate.api.nvidia.com/v1',
-           'mistral': 'https://api.mistral.ai/v1', 'compatible': 'https://your-provider.example/v1'}
+           'mistral': 'https://api.mistral.ai/v1', 'compatible': 'https://your-provider.example/v1',
+           'relay': 'http://127.0.0.1:8765/v1'}
 # the model filled in when a provider is chosen: on OpenRouter a free model
 # that reads images, calls tools and has a 1M-token context (checked
 # 2026-11-02; thinkingmachines/inkling:free is refused to apps not on
@@ -22,7 +23,7 @@ PRESETS = {'local': 'http://127.0.0.1:1234/v1', 'openai': 'https://api.openai.co
 # models (zai-glm-*) with the same key; 'List models…' shows them.
 DEFAULT_MODELS = {'openrouter': 'openrouter/free', 'groq': 'qwen/qwen3.8-27b',
                   'iteracompute': 'qwen/qwen3.8-27b', 'nvidia': 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-                  'mistral': 'mistral-large-4'}
+                  'mistral': 'mistral-large-4', 'relay': 'claude-code'}
 READS_IMAGES = '  (reads images)'
 # how these providers' keys begin: a key pasted with the wrong provider still
 # selected would otherwise replace that provider's stored key (2026-11-03)
@@ -160,7 +161,8 @@ class ConnectionDialog(QDialog):
     BUILTIN_LABELS = [('local', 'Local model (preferred)'), ('openai', 'OpenAI API'), ('anthropic', 'Claude / Anthropic API'),
                       ('openrouter', 'OpenRouter (free router, recommended)'), ('groq', 'Groq (paid tier)'),
                       ('iteracompute', 'IteraCompute (free Qwen3.8-27B, slow)'), ('nvidia', 'NVIDIA NIM (free)'),
-                      ('mistral', 'Mistral AI API'), ('compatible', 'Custom OpenAI-compatible API')]
+                      ('mistral', 'Mistral AI API'), ('compatible', 'Custom OpenAI-compatible API'),
+                      ('relay', 'Developer relay (answered by Claude Code)')]
 
     def fill_providers(self, current):
         from . import providers
@@ -169,6 +171,10 @@ class ConnectionDialog(QDialog):
         for key, label in self.BUILTIN_LABELS:
             if key == 'local' and getattr(self, 'online', False):
                 continue
+            if key == 'relay':
+                from . import relay
+                if not relay.listed(self.config):      # a developer tool: QTPY_AI_SIDECAR_RELAY=1
+                    continue
             self.provider.addItem(label, key)
         for entry in providers.load():
             self.provider.addItem(entry['label'] + '  (yours)', entry['key'])
@@ -202,6 +208,14 @@ class ConnectionDialog(QDialog):
         self.error.setText('Provider removed. Its stored key, if any, stays in the OS vault until deleted.')
 
     def update_note(self):
+        if self.provider.currentData() == 'relay':
+            from . import relay
+            self.note.setText('Developer relay, for testing an application\'s tools: no API call and no key. Each '
+                              'request is written to ' + str(relay.folder_for(self.config)) + ' and waits for an '
+                              'answer by hand or from a coding agent (python -m qtpy_ai_sidecar.relay wait / reply). '
+                              'The conversation and tool results go to whoever answers. Raise the generation '
+                              'timeout in Performance.')
+            return
         local = self.provider.currentData() == 'local'
         self.note.setText('Local mode uses the sidecar-managed runtime. Configure a model and runtime in Model Library. For LM Studio or another separately managed server, use Custom OpenAI-compatible API; this sidecar cannot control its hardware.' if local else
             'API mode sends conversation and application tool results to this endpoint. Paid providers may charge; a compatible local server may be free. ChatGPT/Claude subscriptions do not supply API credits. Keys are saved only in the OS credential vault. Switching connections starts a fresh working conversation.')
