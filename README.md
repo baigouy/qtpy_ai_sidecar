@@ -195,7 +195,7 @@ Each panel watches `compose/next.txt`, `compose/send.txt` and `compose/tools.jso
 
 ### For coding agents: watching and taking over
 
-**One click:** Tools > **Coding agent copilot (copy its prompt)** > *Watch only*, *Watch and send messages* or *Watch, send and take over tools* sets the two permissions above to that level for this session and copies a prompt for the agent (this application's name, the Python to run, the commands it may use). Paste it into Claude Code or another coding agent; it then follows the procedure below. From Python: `compose.agent_prompt(application, level)`.
+**One click:** Tools > **Coding agent copilot (copy its prompt)** > *Watch only*, *Watch and send messages* or *Watch, send and take over tools* sets the two permissions above to that level for this session and copies a prompt for the agent (this application's name, the Python to run, the commands it may use); a message in the chat says so, with a **Copy the prompt** button. Paste it into Claude Code or another coding agent; it then follows the procedure below. From Python: `compose.agent_prompt(application, level)`.
 
 A procedure for a coding agent with a shell on the user's computer (Claude Code, Codex, Gemini CLI…), helping the user while a chat panel's model works. A chat-only assistant without a shell cannot do this. All commands are `python -m qtpy_ai_sidecar.compose …`, run with the Python environment the application uses.
 

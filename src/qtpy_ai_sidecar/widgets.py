@@ -923,11 +923,28 @@ class AssistantDock(QDockWidget):
         self.outside_send_action.setChecked(level in ('send', 'takeover'))
         self.outside_tools_action.setChecked(level == 'takeover')
         prompt = compose.agent_prompt(self.engine.config.application, level)
-        if copy_with_feedback(prompt):
-            self.status.setText('Copilot prompt copied: paste it into Claude Code (or another coding agent '
-                                'that runs commands on this computer).')
-        else:
-            self.status.setText('The clipboard refused the copilot prompt.')
+        copied = copy_with_feedback(prompt)
+        self.status.setText('Copilot prompt copied: paste it into your coding agent.' if copied
+                            else 'The clipboard refused the copilot prompt: press "Copy the prompt".')
+        # a bubble in the chat (user 2026-12-16: "that the prompt is on the clipboard is not
+        # obvious enough, the user may miss it, and it's key")
+        allowed = {'watch': 'follow this chat and tell you when the model goes wrong',
+                   'send': 'follow this chat, and send messages to the model when you ask it to',
+                   'takeover': 'follow this chat, send messages, and run this application\'s tools '
+                               'itself when you ask it to'}[level]
+        layout = self.add_message('assistant', (
+            ('**The copilot prompt is on your clipboard.** ' if copied else '**Copy the copilot prompt** (below). ')
+            + 'Paste it (Ctrl+V) into Claude Code, or another coding agent that runs commands on this '
+            f'computer, and send it there. The agent may then {allowed}, for this session only '
+            '(Tools menu: "Let outside programs…").'))
+        button = QPushButton('Copy the prompt')
+        browser = next((layout.itemAt(i).widget() for i in range(layout.count())
+                        if isinstance(layout.itemAt(i).widget(), MessageBrowser)), None)
+        button.clicked.connect(lambda _c=False: copy_with_feedback(prompt, button=button, flash=browser))
+        layout.addWidget(button)
+        if copied and browser is not None:           # copied already: show it
+            QTimer.singleShot(300, lambda: copy_with_feedback(None, flash=browser))
+        self.copilot_copy_button = button
         return prompt
 
     def check_compose(self):

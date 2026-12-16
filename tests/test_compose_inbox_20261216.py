@@ -7,7 +7,7 @@ import time
 import pytest
 from qtpy.QtWidgets import QApplication
 
-from qtpy_ai_sidecar import compose
+from qtpy_ai_sidecar import compose, widgets
 from qtpy_ai_sidecar.config import Config
 from qtpy_ai_sidecar.widgets import AssistantDock
 
@@ -305,6 +305,13 @@ def test_the_copilot_menu_sets_the_permissions_and_copies_a_prompt_for_the_level
         assert '--watch --from-start --app "My App"' in prompt and 'key, token or password' in prompt
         assert ('--send --app' in prompt) == (level != 'watch')
         assert ('--call TOOL' in prompt) == (level == 'takeover')
+    # said in the chat too, with a button to copy it again (easy to miss in the status line)
+    shown = panel.messages.parentWidget().findChildren(widgets.MessageBrowser)[-1].toPlainText()
+    assert 'copilot prompt is on your clipboard' in shown and 'Ctrl+V' in shown
+    assert panel.engine.messages == [] or 'copilot' not in str(panel.engine.messages)   # not told to the model
+    QApplication.clipboard().setText('something else')
+    panel.copilot_copy_button.click()
+    assert QApplication.clipboard().text() == prompt
     with pytest.raises(ValueError):
         compose.agent_prompt('Demo', 'everything')
     assert compose.agent_prompt('Demo', python='C:/My Python/python.exe').startswith('Be my copilot')
