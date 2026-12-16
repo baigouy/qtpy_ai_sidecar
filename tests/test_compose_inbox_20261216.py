@@ -1,0 +1,193 @@
+"""Compose inbox: text written from outside lands in the chat input box and is never sent
+(user, 2026-12-16: Claude Code reminds the user of their last question; pasting it by hand was
+one step too many). Temp folders only; no model."""
+import os
+import time
+
+import pytest
+from qtpy.QtWidgets import QApplication
+
+from qtpy_ai_sidecar import compose
+from qtpy_ai_sidecar.config import Config
+from qtpy_ai_sidecar.widgets import AssistantDock
+
+
+def dock(application='Demo'):
+    # the default folder layout, under compose.root() (a temp folder in tests)
+    folder = compose.root() / compose.app_folder_name(application)
+    return AssistantDock(Config(application=application, state_dir=str(folder)))
+
+
+def test_a_written_text_fills_the_input_box_and_is_not_sent(monkeypatch):
+    panel = dock()
+    sent = []
+    monkeypatch.setattr(panel, 'run', lambda work: sent.append(work))
+    chosen = compose.write('What was the scale bar length again?')
+    assert chosen['application'] == 'Demo' and chosen['running']
+    panel.check_compose()
+    assert panel.input.toPlainText() == 'What was the scale bar length again?'
+    assert not panel.compose_note.isHidden() and 'Nothing was sent' in panel.compose_note.text()
+    assert sent == [] and not (chosen['folder'] / compose.TEXT).exists()
+    panel.input.clear()                                     # sent or cleared: the note goes
+    assert panel.compose_note.isHidden()
+    panel.shutdown()
+
+
+def test_what_the_user_typed_is_kept():
+    panel = dock()
+    panel.input.setPlainText('my own draft')
+    compose.write('the reminded question')
+    panel.check_compose()
+    assert panel.input.toPlainText() == 'my own draft\n\nthe reminded question'
+    panel.shutdown()
+
+
+def test_the_app_is_chosen_by_name_or_by_last_use():
+    first, second = dock('PyFigures'), dock('litsearch')
+    time.sleep(.05)                                          # Windows clock steps of ~16 ms
+    compose.mark_used(first.compose_folder, 'PyFigures')    # PyFigures used last
+    assert compose.write('a')['application'] == 'PyFigures'
+    first.check_compose()
+    assert compose.write('b', application='litsearch')['application'] == 'litsearch'
+    second.check_compose()
+    assert first.input.toPlainText() == 'a' and second.input.toPlainText() == 'b'
+    first.shutdown()
+    second.shutdown()
+
+
+def test_no_open_panel_needs_a_name_and_the_text_then_waits(tmp_path):
+    with pytest.raises(LookupError):
+        compose.write('hello')
+    chosen = compose.write('hello', application='DudeMail')
+    assert not chosen['running']
+    panel = dock('DudeMail')                                 # opened later: the text is there
+    panel.check_compose()
+    assert panel.input.toPlainText() == 'hello'
+    panel.shutdown()
+
+
+def test_an_old_text_is_dropped():
+    panel = dock()
+    path = compose.write('stale')['folder'] / compose.TEXT
+    old = time.time() - compose.MAX_AGE_SECONDS - 10
+    os.utime(path, (old, old))
+    panel.check_compose()
+    assert panel.input.toPlainText() == '' and not path.exists()
+    panel.shutdown()
+
+
+def test_control_characters_and_length_are_cleaned():
+    assert compose.clean('a\x00b\x1b[31mc\r\nd\te') == 'ab[31mc\nd\te'
+    assert len(compose.clean('x' * (compose.MAX_CHARACTERS + 50))) == compose.MAX_CHARACTERS
+    with pytest.raises(ValueError):
+        compose.write('  \n ', application='Demo')
+
+
+def test_a_closed_panel_is_not_chosen_and_can_be_turned_off(monkeypatch):
+    panel = dock()
+    panel.shutdown()
+    assert not (panel.compose_folder / compose.PANEL).exists()
+    with pytest.raises(LookupError):
+        compose.write('hello')
+    monkeypatch.setenv(compose.ENV, '0')
+    off = dock()
+    assert off.compose_folder is None
+    off.shutdown()
+
+
+def test_the_command_line(capsys, tmp_path):
+    panel = dock('PyFigures')
+    message = tmp_path / 'q.txt'
+    message.write_text('Où est la barre d’échelle ?', encoding='utf-8')     # not ASCII: the file keeps it
+    assert compose.main(['--file', str(message)]) == 0
+    assert 'not sent' in capsys.readouterr().out
+    panel.check_compose()
+    assert panel.input.toPlainText() == 'Où est la barre d’échelle ?'
+    assert compose.main(['--list']) == 0
+    assert 'PyFigures\topen' in capsys.readouterr().out
+    panel.shutdown()
+
+
+# ---- sending from outside, only when allowed; following the conversation ----
+
+def sending_panel(monkeypatch, allowed=True):
+    panel = dock()
+    turns = []
+    monkeypatch.setattr(panel, 'run', lambda work: turns.append(work))      # no model: the turn is recorded
+    panel.outside_send_action.setChecked(allowed)
+    return panel, turns
+
+
+def outside_events(panel):
+    import json
+    return [json.loads(line)['kind'] for line in panel.engine.journal.path.read_text(encoding='utf-8').splitlines()]
+
+
+def test_sending_is_off_by_default_and_the_text_only_fills_the_box(monkeypatch):
+    panel, turns = sending_panel(monkeypatch, allowed=False)
+    assert not dock().outside_send_action.isChecked()                       # every new panel: off
+    compose.write('What did I ask?', send=True)
+    panel.check_compose()
+    assert turns == [] and panel.input.toPlainText() == 'What did I ask?'
+    assert 'Nothing was sent' in panel.compose_note.text()
+    panel.shutdown()
+
+
+def test_an_allowed_text_is_sent_and_marked_in_the_log(monkeypatch):
+    panel, turns = sending_panel(monkeypatch)
+    compose.write('Make the letters bold', send=True)
+    panel.check_compose()
+    assert len(turns) == 1 and panel.input.toPlainText() == ''
+    assert 'outside_message' in outside_events(panel)
+    assert 'Sent from outside' in panel.status.text()
+    panel.shutdown()
+
+
+def test_a_running_reply_is_waited_for_and_a_draft_kept(monkeypatch):
+    panel, turns = sending_panel(monkeypatch)
+    panel.input.setPlainText('my half-written question')
+    panel.busy = True
+    compose.write('second question', send=True)
+    panel.check_compose()
+    assert turns == [] and compose.waiting(panel.compose_folder, compose.SEND)   # still waiting
+    panel.busy = False
+    panel.check_compose()
+    assert len(turns) == 1 and panel.input.toPlainText() == 'my half-written question'
+    panel.shutdown()
+
+
+def test_a_refused_send_leaves_the_text_in_the_box(monkeypatch):
+    panel, turns = sending_panel(monkeypatch)
+    monkeypatch.setattr(AssistantDock, 'local_model_ready', lambda self: False)
+    panel.input.setPlainText('draft')
+    compose.write('refused one', send=True)
+    panel.check_compose()
+    assert turns == [] and panel.input.toPlainText() == 'draft\n\nrefused one'
+    assert not panel.compose_note.isHidden()
+    panel.shutdown()
+
+
+def test_the_conversation_is_followed_as_it_happens(monkeypatch):
+    import threading
+    panel, _ = sending_panel(monkeypatch)
+    journal = panel.engine.journal
+    journal.record('user', 'old question')                  # before the watch: not shown
+    lines = []
+    watcher = threading.Thread(target=compose.follow, kwargs=dict(seconds=1.5, out=lines.append, poll=.05))
+    watcher.start()
+    time.sleep(.3)
+    journal.record('outside_message', {'source': 'compose'})
+    journal.record('user', 'Make the letters bold')
+    journal.record('tool_call', {'name': 'edit_panel_letters', 'arguments': {'bold': True, 'x': 'y' * 900}})
+    journal.record('tool_result', {'ok': True})
+    journal.record('model_usage', {'prompt_tokens': 10})     # not part of the conversation
+    journal.record('server_restart', {'cause': 'timeout', 'retried': True})
+    journal.record('assistant', 'Done: the letters are bold.')
+    watcher.join()
+    text = '\n'.join(lines)
+    assert 'old question' not in text and 'model_usage' not in text
+    for part in ('sent from outside', 'YOU: Make the letters bold', '-> edit_panel_letters({"bold": true',
+                 '<- {"ok": true}', '[server_restart]', 'MODEL: Done: the letters are bold.'):
+        assert part in text
+    assert max(len(line) for line in lines) < 500                       # long arguments cut
+    panel.shutdown()

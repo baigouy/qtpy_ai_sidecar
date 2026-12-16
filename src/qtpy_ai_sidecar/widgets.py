@@ -709,6 +709,13 @@ class AssistantDock(QDockWidget):
         tools_menu.addAction('Export MCP configuration…', self.export_servers)
         tools_menu.addSeparator()
         tools_menu.addAction('Embeddings (optional)…', self.embeddings_settings)
+        tools_menu.addSeparator()
+        # compose.py --send: off at every start, never saved (another program then talks to
+        # the model in the user's name, so the user turns it on for this session only)
+        self.outside_send_action = tools_menu.addAction('Let outside programs send messages (this session)')
+        self.outside_send_action.setCheckable(True)
+        self.outside_send_action.setToolTip('A coding agent or script may send messages through this chat '
+                                            '(python -m qtpy_ai_sidecar.compose --send). Off at every start.')
         self.tools_button.setMenu(tools_menu)
         top.addWidget(self.tools_button)
         root.addLayout(top)
@@ -764,6 +771,13 @@ class AssistantDock(QDockWidget):
         self.input.setPlaceholderText('Ask about your application…  Enter sends · Shift+Enter adds a line')
         self.input.setFixedHeight(76)
         self.input.submitted.connect(self.send)
+        # said over a text filled in from outside (compose.py), until it is sent or cleared
+        self.compose_note = QLabel(self.composer_frame)
+        self.compose_note.setObjectName('composeNote')
+        self.compose_note.setWordWrap(True)
+        self.compose_note.hide()
+        composer_layout.addWidget(self.compose_note)
+        self.input.textChanged.connect(lambda: self.input.toPlainText().strip() or self.compose_note.hide())
         composer_layout.addWidget(self.input)
         # thinking: one brain button beside the model (it says whether the model thinks)
         # holding the choices in its menu; the combo box, slider and label below keep
@@ -873,6 +887,66 @@ class AssistantDock(QDockWidget):
         self.timer.setInterval(250)
         self.timer.timeout.connect(self.tick)
         self.add_message('assistant', 'What would you like to do in ' + config.application + '?')
+        # text for the input box written from outside, e.g. Claude Code reminding the user of a
+        # question (compose.py, user 2026-12-16): filled in, never sent
+        from . import compose
+        self.compose_folder = compose.folder(config) if compose.enabled() else None
+        if self.compose_folder is not None:
+            compose.mark_used(self.compose_folder, config.application)
+            self.compose_timer = QTimer(self)
+            self.compose_timer.setInterval(1000)
+            self.compose_timer.timeout.connect(self.check_compose)
+            self.compose_timer.start()
+
+    def check_compose(self):
+        """A text waiting in the compose folder: sent when it asks to be and the user allows
+        outside programs to send this session (once no reply is running); else put in the input
+        box, after what is typed."""
+        from . import compose
+        if self.closed or self.compose_folder is None:
+            return
+        allowed = self.outside_send_action.isChecked()
+        if allowed and compose.waiting(self.compose_folder, compose.SEND):
+            if self.busy:
+                return                           # sent once the running reply is done
+            text = compose.take(self.compose_folder, compose.SEND)
+            if text and self.send_from_outside(text):
+                compose.mark_used(self.compose_folder, self.engine.config.application)
+                return
+            if not text:
+                return                           # refused by send(): it is already in the box
+        else:
+            text = compose.take(self.compose_folder) or compose.take(self.compose_folder, compose.SEND)
+            if not text:
+                return
+            typed = self.input.toPlainText().rstrip()
+            self.input.setPlainText(typed + '\n\n' + text if typed else text)
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.compose_note.setText('Filled in from outside the application (Claude Code or a script): '
+                                  'read it, then press Send. Nothing was sent.')
+        self.compose_note.show()
+        self.raise_()                            # its tab in front when docked with others
+        from qtpy.QtWidgets import QApplication
+        QApplication.alert(self.window())        # the taskbar button flashes; focus is not taken
+        compose.mark_used(self.compose_folder, self.engine.config.application)
+
+    def send_from_outside(self, text):
+        """Send *text* as the next message; what the user was typing is put back afterwards.
+        False when it was not sent (terms declined, no model): the text is then in the box."""
+        draft = self.input.toPlainText()
+        self.input.setPlainText(text)
+        self.engine.journal.record('outside_message', {'source': 'compose', 'characters': len(text)})
+        self.send()
+        if self.input.toPlainText() == text:     # refused: send() left it in the box
+            if draft.strip():
+                self.input.setPlainText(draft.rstrip() + '\n\n' + text)
+            return False
+        if draft.strip():
+            self.input.setPlainText(draft)
+        self.status.setText('Sent from outside the application (Tools > Let outside programs send messages).')
+        return True
 
     def procedure_action(self, which, path=None):
         """Procedures menu: 'replay' a chat turn by turn, 'save' this chat, 'run' a
@@ -1356,6 +1430,9 @@ class AssistantDock(QDockWidget):
         self.clear_choices()
         self.last_assistant = ''
         self.input.clear()
+        if getattr(self, "compose_folder", None) is not None:      # the panel a text without --app goes to
+            from . import compose
+            compose.mark_used(self.compose_folder, self.engine.config.application)
         if text.lower() == '/compact':
             self.run(lambda: self.engine.compact(self.emit))
             return
@@ -1830,6 +1907,10 @@ class AssistantDock(QDockWidget):
 
     def shutdown(self):
         self.closed = True
+        if getattr(self, 'compose_folder', None) is not None:
+            from . import compose
+            self.compose_timer.stop()
+            compose.unmark(self.compose_folder)
         self.engine.cancel.set()
         close = getattr(self.engine.backend, 'close', None)
         if close:

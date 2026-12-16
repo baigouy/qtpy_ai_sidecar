@@ -18,6 +18,13 @@ def private_provider_list(tmp_path,monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def private_compose_folders(tmp_path, monkeypatch):
+    """Panels never read or mark the user's own compose folders (compose.py)."""
+    from qtpy_ai_sidecar import compose
+    monkeypatch.setattr(compose, 'root', lambda: tmp_path / 'sidecars')
+
+
+@pytest.fixture(autouse=True)
 def terms_accepted(request, monkeypatch):
     """The first message asks the user to accept the terms (a modal dialog):
     accepted in tests, and never written to the user's own folder. Tests of

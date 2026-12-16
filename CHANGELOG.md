@@ -1,5 +1,91 @@
 # Changelog
 
+## Unreleased
+
+- Compose inbox (`python -m qtpy_ai_sidecar.compose`): another program, e.g. a coding agent reminding the user of their last question, puts text in the chat's message box; not sent, a note says where it came from (`compose.py`, README *Compose inbox*). `--send` sends it, only while the user has ticked Tools > **Let outside programs send messages (this session)** (off at every start); `--watch` follows the conversation as it happens (messages, replies, tool calls and results, errors).
+- A local model server that stops computing is restarted and the request sent once more (a reply timed out and a one-token check got nothing in 30 s); a shared server busy with other applications' replies is left alone (`/slots` moving on); journalled as `server_restart`. A server process that does not end still lets go of its log file and job.
+- Developer relay (`python -m qtpy_ai_sidecar.relay`, `QTPY_AI_SIDECAR_RELAY=1`): the chat's "model" is a person or a coding agent answering by hand, for debugging an application's tools; every request and answer kept.
+- Right-click on a link in an answer: **Open link in your browser** (http/https only).
+- Compact chat layout (`chat_layout: "compact"`, `QTPY_AI_SIDECAR_CHAT_LAYOUT`): two letters beside each message (yours left, the model's right), a small indent; bubbles stay the default.
+- Standalone window: `batoolset.window_fixes` when `batoolset-gui` is installed (taskbar icon, title bar colours, scale after a screen change).
+
+## 0.1.25 — 2026-12-11
+
+- One local model server shared by all applications (Windows): 4 slots, one memory pool of at least 64k tokens; a named job object ends it with the last application, even after a crash (Bonsai, two apps: 13 GB instead of 24 GB). `runtime["share"] = False` turns it off.
+- Bonsai: its image reader (`...-mmproj-...`) is no longer taken for the model, and is loaded; its 1-bit file runs with PrismML's llama.cpp when that build is already here (never downloaded).
+
+## 0.1.24 — 2026-12-11
+
+- Bonsai 2.5 27B (ternary, Q2_0 file, 7 GB) is the local model for 12 to 19 GB NVIDIA cards (49/50 on the PyFigures file-MCP suite, 37 s per request); never the `-mtp` files; not suggested on Apple Silicon.
+
+## 0.1.23 — 2026-12-11
+
+- Closing the chat frees the GPU (`free_model`: the local model stops, a load in progress too); showing the panel loads it again.
+- The chat panel follows the host application's palette.
+- A clicked word or suggested answer goes in at the cursor, never over what was typed.
+- A local model found other than the recommended one: the user chooses to use it or to download the recommended one. Qwen3.8 27B stays the 20 GB model.
+- Shouted MUST / NEVER / IMPORTANT sent in normal case to Claude and OpenAI models (`QTPY_AI_SIDECAR_SOFTEN=0` turns it off).
+- Whole documents in a long local context: sent in full and kept, q8_0 KV cache past 131k tokens.
+- DudeMail adapter (the chat in DudeMail's window): window state, priority lists, delete needs confirmation. Redo stays under the answer that was undone.
+
+## 0.1.22 — 2026-12-04
+
+- Qwen4 35B-A3B suggested from 20 GB of graphics memory with 32 GB of system memory.
+- CUDA llama.cpp downloaded on NVIDIA cards (Vulkan if it does not start); official builds found again (all marked pre-releases); a llama.cpp too old for the model is skipped and a newer one offered; llama.cpp fits a model larger than the graphics card itself (`--fit`).
+- The local model loads when the chat is shown, not at the first message.
+
+## 0.1.21 — 2026-11-24
+
+- A copy icon on every chat bubble; copying shows it (the text blinks, "Copied").
+- After **Another AI app**, a **Close the chat** button.
+
+## 0.1.20 — 2026-11-23
+
+- One **Model** button: on this computer (set up automatically from LM Studio, Ollama or the Hugging Face cache, else downloaded after asking), LM Studio's or Ollama's server, online, or another AI app through MCP; the model line says what runs now.
+- The local model server never outlives the application (a job object on Windows); a local model gets its own context size; the chat's context guard applies to local models only, compressing on its own when full.
+
+## 0.1.19 — 2026-11-23
+
+- The model library offers Qwen3.8 27B, 9B and 4B and starts on the largest the graphics (or Apple unified) memory runs; Q4_K_M preselected.
+
+## 0.1.18 — 2026-11-23
+
+- PyFigures adapter: "edit it manually" opens the panel the chat just edited, on that edit's tab; the editor reply names the panel by its letter.
+
+## 0.1.17 — 2026-11-21
+
+- The parked "Preview edits before applying" mode removed; PyFigures adapter letter-colour fixes.
+
+## 0.1.16 — 2026-11-20
+
+- Prompt cache for every provider: each request starts exactly as the one before it.
+- Loop stop: one tool failing 6 times in a row stops the loop.
+
+## 0.1.15 — 2026-11-19
+
+- Closing-answer time limit 60 s (a setting); a turn that keeps looking without acting is told to act or ask (4 looks) and stopped with a question (8); a turn going in circles gets one last chance to act.
+
+## 0.1.14 — 2026-11-18
+
+- Procedures > **Make a demo video from a chat…** when the application's adapter can film one.
+
+## 0.1.13 — 2026-11-17
+
+- Before the first message the user accepts responsibility for what they ask and what the chat sends on their behalf; asked again for an online provider.
+- One eye and one brain button beside the model; the key icon changes, adds or deletes the API key.
+
+## 0.1.12 — 2026-11-17
+
+- Model vision choice in the chat (real images, text descriptions or none); listed options as follow-up buttons can be turned off; the mouse wheel never changes the model; a repeated refusal stops the turn.
+
+## 0.1.11 — 2026-11-16
+
+- PyFigures adapter: the default matplotlib LUT is viridis; ambiguous default LUTs ask with clickable choices; stopped turns offer Continue again. Undo is a small red button under the answer.
+
+## 0.1.10 — 2026-11-16
+
+- A timed-out closing reply still explains; local models see images; a tool call written as text gets a plain answer; a reply cut by a full server context is no longer called the output limit.
+
 ## 0.1.9 — 2026-11-13
 
 - Chat replay: setup turns (`"setup": true` on the user event, `Turn.setup`) run their recorded calls without the model, in the live mode too: a chat of every request ever made rebuilds the document each old chat started from before its requests.
