@@ -1,4 +1,4 @@
-"""Compose inbox: text written from outside lands in the chat input box and is never sent
+"""Compose inbox: text written from outside lands in the chat input box (sent, and tools run, only when allowed)
 (user, 2026-12-16: Claude Code reminds the user of their last question; pasting it by hand was
 one step too many). Temp folders only; no model."""
 import os
@@ -190,4 +190,103 @@ def test_the_conversation_is_followed_as_it_happens(monkeypatch):
                  '<- {"ok": true}', '[server_restart]', 'MODEL: Done: the letters are bold.'):
         assert part in text
     assert max(len(line) for line in lines) < 500                       # long arguments cut
+    panel.shutdown()
+
+
+# ---- takeover: the outside program runs the application's tools itself ----
+
+class FakeHub:
+    """The application's MCP servers: edit_panel_letters works, crop_panel fails."""
+    calls = []
+
+    def __init__(self, servers):
+        from types import SimpleNamespace
+        self.tools = {'a': (None, None, SimpleNamespace(name='edit_panel_letters')),
+                      'b': (None, None, SimpleNamespace(name='crop_panel'))}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def execute(self, ident, arguments, emit):
+        FakeHub.calls.append((self.tools[ident][2].name, arguments))
+        if ident == 'b':
+            return {'is_error': True, 'content': 'ERROR: panel z does not exist'}
+        return {'is_error': False, 'content': 'letters of a: bold'}
+
+
+def takeover_panel(monkeypatch, allowed=True):
+    panel = dock()
+    panel.engine.hub_factory = FakeHub
+    FakeHub.calls = []
+    panel.outside_tools_action.setChecked(allowed)
+    return panel
+
+
+def test_tools_are_run_only_when_allowed(monkeypatch):
+    panel = takeover_panel(monkeypatch, allowed=False)
+    assert not dock().outside_tools_action.isChecked()                     # off at every start
+    chosen, ident = compose.write_calls({'tool_calls': [{'name': 'edit_panel_letters', 'arguments': {'bold': True}}]})
+    panel.check_compose()
+    result = compose.wait_result(chosen['folder'], ident, seconds=1)
+    assert 'Let outside programs run tools' in result['refused'] and FakeHub.calls == []
+    panel.shutdown()
+
+
+def test_a_takeover_runs_through_the_application_and_the_model_learns_of_it(monkeypatch):
+    panel = takeover_panel(monkeypatch)
+    before = len(panel.engine.messages)
+    chosen, ident = compose.write_calls({'content': 'The model forgot the bold: done here.',
+                                         'tool_calls': [{'name': 'edit_panel_letters', 'arguments': {'bold': True}},
+                                                        {'name': 'crop_panel', 'arguments': {'panel': 'z'}}]})
+    panel.check_compose()
+    result = compose.wait_result(chosen['folder'], ident, seconds=1)
+    assert FakeHub.calls == [('edit_panel_letters', {'bold': True}), ('crop_panel', {'panel': 'z'})]
+    assert result['ran'][0] == {'name': 'edit_panel_letters', 'ok': True, 'result': 'letters of a: bold'}
+    assert not result['ran'][1]['ok'] and 'does not exist' in result['ran'][1]['error']
+    note, reply = panel.engine.messages[before:]
+    assert note['role'] == 'user' and 'not the user' in note['content'] and 'letters of a: bold' in note['content']
+    assert reply == {'role': 'assistant', 'content': 'The model forgot the bold: done here.'}
+    events = outside_events(panel)
+    assert events.count('outside_tool_call') == 2 and 'outside_reply' in events
+    assert not panel.busy and panel.input.isEnabled()
+    panel.shutdown()
+
+
+def test_a_takeover_waits_for_a_running_reply_and_bad_requests_are_refused(monkeypatch):
+    panel = takeover_panel(monkeypatch)
+    panel.busy = True
+    chosen, ident = compose.write_calls({'tool_calls': [{'name': 'edit_panel_letters', 'arguments': {}}]})
+    panel.check_compose()
+    assert FakeHub.calls == [] and compose.waiting(panel.compose_folder, compose.TOOLS)
+    panel.busy = False
+    panel.check_compose()
+    assert compose.wait_result(chosen['folder'], ident, seconds=1)['ran'][0]['ok']
+    with pytest.raises(ValueError):
+        compose.write_calls({'tool_calls': [{'arguments': {}}]})          # no name
+    (panel.compose_folder / compose.TOOLS).write_text('not json', encoding='utf-8')
+    panel.check_compose()
+    assert 'refused' in compose.wait_result(panel.compose_folder, 'unreadable', seconds=1)
+    panel.shutdown()
+
+
+def test_the_takeover_command_line(monkeypatch, capsys):
+    import threading
+    panel = takeover_panel(monkeypatch)
+    answer = {}
+
+    def command():
+        answer['code'] = compose.main(['--call', 'edit_panel_letters', '--args', '{"bold": true}', '--wait', '5'])
+    runner = threading.Thread(target=command)
+    runner.start()
+    deadline = time.monotonic() + 5
+    while runner.is_alive() and time.monotonic() < deadline:
+        panel.check_compose()
+        QApplication.processEvents()
+        time.sleep(.05)
+    runner.join()
+    out = capsys.readouterr().out
+    assert answer['code'] == 0 and '"ok": true' in out and FakeHub.calls == [('edit_panel_letters', {'bold': True})]
     panel.shutdown()

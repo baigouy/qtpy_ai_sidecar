@@ -24,6 +24,21 @@ panel's chat log: messages, replies, tool calls and results, errors).
     python -m qtpy_ai_sidecar.compose --send --watch "text"   send, then follow the reply
     python -m qtpy_ai_sidecar.compose --list               the panels, running or not
 
+Takeover (user, same day: "send commands to the tool/MCP as if the 3rd party model answered,
+in case it did badly and you can do better"): --call runs one of the application's tools
+through the panel's MCP servers, --reply a whole answer (the relay's format). The panel runs
+them only while its user has ticked Tools > "Let outside programs run tools" (off at every
+start, never saved), never during a reply; the calls and results go into the chat, the log
+(outside_tool_call) and the model's conversation, so its next reply builds on them. The
+chat's model-specific guards (look before cropping...) do not apply: the application's own
+checks do.
+
+    <sidecar folder>/compose/tools.json             the request
+    <sidecar folder>/compose/tools-<id>.result.json  its result, read by the command
+
+    python -m qtpy_ai_sidecar.compose --call edit_panel_letters --args '{"bold": true}'
+    python -m qtpy_ai_sidecar.compose --reply answer.json
+
 A text written while the application is closed waits for it, at most MAX_AGE_SECONDS.
 QTPY_AI_SIDECAR_COMPOSE=0 turns the inbox off in the panels.
 """
@@ -38,6 +53,7 @@ from pathlib import Path
 FOLDER = 'compose'
 TEXT = 'next.txt'
 SEND = 'send.txt'               # to be sent, when the panel allows it (else put in the box)
+TOOLS = 'tools.json'            # tool calls to run, when the panel allows it (takeover)
 PANEL = 'panel.json'
 MAX_CHARACTERS = 20000
 MAX_AGE_SECONDS = 3600          # a text older than this is dropped, not put in a later session's box
@@ -118,8 +134,10 @@ def take(path, name=TEXT):
             pass
     if age > MAX_AGE_SECONDS:
         return None
-    text = clean(raw.decode('utf-8', errors='replace'))
-    return text or None
+    text = raw.decode('utf-8', errors='replace')
+    if name == TOOLS:
+        return text                             # JSON: checked by take_calls, never cut
+    return clean(text) or None
 
 
 # ---- the writer's side -----------------------------------------------------------------
@@ -207,6 +225,78 @@ def write(text, application=None, base=None, send=False):
     return chosen
 
 
+def parse_calls(answer):
+    """{"content": "...", "tool_calls": [{"name": "...", "arguments": {...}}]} (the relay's
+    answer format), checked. Returns (content, calls)."""
+    if not isinstance(answer, dict):
+        raise ValueError('The answer must be a JSON object with "tool_calls" and/or "content".')
+    calls = answer.get('tool_calls') or []
+    if not isinstance(calls, list) or not all(isinstance(c, dict) and isinstance(c.get('name'), str) and c['name']
+                                               and isinstance(c.get('arguments', {}), dict) for c in calls):
+        raise ValueError('Each tool call needs a "name" and an "arguments" object.')
+    content = clean(answer.get('content') or '')
+    if not calls and not content:
+        raise ValueError('Nothing to do: no tool call and no text.')
+    return content, [{'name': c['name'], 'arguments': c.get('arguments', {})} for c in calls]
+
+
+def write_calls(answer, application=None, base=None):
+    """Ask the panel to run tool calls itself, as if its model had made them (takeover). The
+    panel runs them only while its user allows outside programs to run tools this session,
+    never while a reply is running. Returns (panel entry, request id): the results come in
+    tools-<id>.result.json (wait_result)."""
+    content, calls = parse_calls(answer)
+    chosen = choose(application, base)
+    path = chosen['folder']
+    path.mkdir(parents=True, exist_ok=True)
+    ident = f'{int(time.time() * 1000)}-{os.getpid()}'
+    temp = path / f'writing-{os.getpid()}.tmp'
+    temp.write_text(json.dumps({'id': ident, 'content': content, 'tool_calls': calls}, ensure_ascii=False),
+                    encoding='utf-8')
+    os.replace(temp, path / TOOLS)
+    return chosen, ident
+
+
+def take_calls(path):
+    """The waiting takeover request, removed from the folder: {id, content, tool_calls}, or
+    {id, error} when it cannot be read; None when there is none (or it is too old)."""
+    raw = take(path, TOOLS)
+    if raw is None:
+        return None
+    try:
+        request = json.loads(raw)
+        content, calls = parse_calls(request)
+        return {'id': str(request.get('id') or 'unnamed'), 'content': content, 'tool_calls': calls}
+    except ValueError as exc:
+        return {'id': 'unreadable', 'error': str(exc)}
+
+
+def put_result(path, ident, result):
+    name = re.sub(r'[^0-9A-Za-z_-]', '_', ident)
+    temp = path / f'writing-result-{os.getpid()}.tmp'
+    temp.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding='utf-8')
+    os.replace(temp, path / f'tools-{name}.result.json')
+
+
+def wait_result(path, ident, seconds=300, poll=.2):
+    """The panel's result for a takeover request: {"ran": [...], "refused": "..."}; None
+    after *seconds*."""
+    file = path / f"tools-{re.sub(r'[^0-9A-Za-z_-]', '_', ident)}.result.json"
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            result = json.loads(file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            time.sleep(poll)
+            continue
+        try:
+            file.unlink()
+        except OSError:
+            pass
+        return result
+    return None
+
+
 # ---- following the conversation --------------------------------------------------------
 
 SHOWN = {'user': 'YOU', 'assistant': 'MODEL'}
@@ -229,6 +319,11 @@ def readable(event, limit=400, everything=False):
         stamp = '--:--:--'
     if kind == 'outside_message':
         return f'{stamp} (the next message was sent from outside the application)'
+    if kind == 'outside_tool_call':
+        value = value or {}
+        return f'{stamp}   => OUTSIDE {value.get("name")}({_short(value.get("arguments"), limit)})'
+    if kind == 'outside_reply':
+        return f'{stamp} OUTSIDE: {value}'
     if kind in SHOWN:
         text = value.get('content', value) if isinstance(value, dict) else value
         return f'{stamp} {SHOWN[kind]}: {text if kind == "assistant" else _short(text, 4000)}'
@@ -296,8 +391,41 @@ def main(argv=None):
     parser.add_argument('--from-start', action='store_true', help='--watch: the whole current chat first')
     parser.add_argument('--seconds', type=float, help='--watch: stop after this long')
     parser.add_argument('--all', action='store_true', help='--watch: every event, not only the conversation')
+    parser.add_argument('--call', metavar='TOOL', help='run this application tool, as if the model had '
+                        '(only if the panel allows outside programs to run tools this session)')
+    parser.add_argument('--args', default='{}', help='--call: its arguments, a JSON object')
+    parser.add_argument('--reply', metavar='FILE', help='run an answer: {"content": "...", "tool_calls": '
+                        '[{"name": "...", "arguments": {}}]} (- for standard input)')
+    parser.add_argument('--wait', type=float, default=300, help='--call/--reply: seconds to wait for the result')
     parser.add_argument('--list', action='store_true', help='list the chat panels')
     args = parser.parse_args(argv)
+    if args.call or args.reply:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(errors='replace')
+            except AttributeError:
+                pass
+        try:
+            if args.reply:
+                source = sys.stdin.buffer.read().decode('utf-8') if args.reply == '-' \
+                    else Path(args.reply).read_text(encoding='utf-8')
+                answer = json.loads(source)
+            else:
+                arguments = json.loads(args.args)
+                answer = {'tool_calls': [{'name': args.call, 'arguments': arguments}]}
+            chosen, ident = write_calls(answer, args.app)
+        except (LookupError, ValueError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"For {chosen['application']} to run, if its chat allows outside programs to run tools "
+              "(Tools menu), once no reply is running…", flush=True)
+        result = wait_result(chosen['folder'], ident, args.wait)
+        if result is None:
+            print(f'No result within {args.wait:.0f} s (the panel is closed, or a reply is still running; '
+                  'the request waits up to an hour).', file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        return 0 if not result.get('refused') and all(r.get('ok') for r in result.get('ran', [])) else 1
     if args.list:
         for p in panels():
             print(f"{p['application']}\t{'open' if p['running'] else 'closed'}\t{p['folder']}")

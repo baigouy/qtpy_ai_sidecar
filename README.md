@@ -184,7 +184,28 @@ python -m qtpy_ai_sidecar.compose --watch                 # follow from now on (
 python -m qtpy_ai_sidecar.compose --send --watch "text"   # send, then follow the reply
 ```
 
-Each panel watches `compose/next.txt` (and `compose/send.txt`) in its sidecar folder (per-user data folder, by application; `state_dir` when set) and notes in `compose/panel.json` that it runs and when it was last used. Control characters are removed and the text is cut at 20,000 characters; a text older than an hour is dropped. A panel with its own `state_dir` is reached by writing `next.txt` there. `QTPY_AI_SIDECAR_COMPOSE=0` turns the inbox off. From Python: `compose.write(text, application=None)`.
+**Taking over from the model:** when the model gets something wrong and the outside program knows better, it can run the application's tools itself, as if the model had made the calls. `--call TOOL --args JSON` runs one tool; `--reply FILE` runs a whole answer in the relay's format (`{"content": "...", "tool_calls": [{"name": "...", "arguments": {}}]}`, `-` for standard input). The panel runs them through the application's MCP servers only while **Tools > Let outside programs run tools (this session)** is ticked (a separate permission, off at every start, never saved: these calls change the document directly), and never while a reply is running (the request waits). The chat shows what was run and whether it worked; the log marks it (`outside_tool_call`, `outside_reply`, then each `tool_result`); the model's conversation gets a note with the calls and their results, so its next reply builds on that state instead of redoing it. The command prints the results (`--wait`, 300 s by default) and exits 1 if one failed or the panel refused. The chat's own guards for the model's calls (look at a panel before cropping it…) do not apply; the application's checks do.
+
+```
+python -m qtpy_ai_sidecar.compose --call edit_panel_letters --args "{\"bold\": true}"
+python -m qtpy_ai_sidecar.compose --reply answer.json
+```
+
+Each panel watches `compose/next.txt`, `compose/send.txt` and `compose/tools.json` (results in `compose/tools-<id>.result.json`) in its sidecar folder (per-user data folder, by application; `state_dir` when set) and notes in `compose/panel.json` that it runs and when it was last used. Control characters are removed and the text is cut at 20,000 characters; a text older than an hour is dropped. A panel with its own `state_dir` is reached by writing `next.txt` there. `QTPY_AI_SIDECAR_COMPOSE=0` turns the inbox off. From Python: `compose.write(text, application=None)`.
+
+### For coding agents: watching and taking over
+
+A procedure for a coding agent with a shell on the user's computer (Claude Code, Codex, Gemini CLI…), helping the user while a chat panel's model works. A chat-only assistant without a shell cannot do this. All commands are `python -m qtpy_ai_sidecar.compose …`, run with the Python environment the application uses.
+
+1. **Find the panel.** `--list` prints one line per application: name, `open`/`closed`, folder. Use the name with `--app` in every later command; without it the open panel used most recently is taken.
+2. **Follow the conversation.** Start `--watch --app NAME` as a long-running background command and read its output as it comes (`--from-start` to read the current chat first). Lines: `YOU:` the user's messages, `MODEL:` replies, `->` the model's tool calls with arguments, `<-` their results, `=> OUTSIDE` calls run from outside, `[kind]` errors, loop stops, server restarts.
+3. **Ask the user before acting.** Each message sent is a model request (paid with an online provider) and each tool call changes the user's document. Send or run only what the user asked for, in their words when they gave them. The user must also tick the matching entry in the panel's **Tools** menu (**Let outside programs send messages**, **Let outside programs run tools**); off at every application start. When it is off, a sent text only fills the box, and a tool request comes back with `"refused"`: tell the user where to tick, do not retry in a loop.
+4. **Send a message** with `--send --app NAME "text"` (or `--file F` for text with quotes or non-ASCII characters). It waits while a reply is running.
+5. **Take over** when the model went wrong: take the tool names and argument shapes from the model's own `->` lines (or the application's MCP documentation), read the current state first with a read tool, since the chat's guards for the model do not apply to outside calls, then run `--call TOOL --args JSON` or, for several calls with an explanation, `--reply FILE` holding `{"content": "what was wrong and what was done", "tool_calls": [{"name": "...", "arguments": {}}]}`. The `content` is shown in the chat and told to the model.
+6. **Check the result.** The command prints `{"ran": [{"name", "ok", "result" or "error"}]}` or `{"refused": "..."}`. Exit code 0: every call worked; 1: one failed, the panel refused, or the request was malformed; 2: no answer within `--wait` seconds (panel closed, or a reply still running; the request waits up to an hour). Confirm in the `--watch` output, then tell the user what changed.
+7. **Stop** the background `--watch` when done.
+
+Never put keys or other secrets in a message or a tool call: everything sent is written to the chat log, and messages go to the model's provider.
 
 ## Local runtime and modest hardware
 
