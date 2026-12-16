@@ -211,7 +211,7 @@ def choose(application=None, base=None):
 def write(text, application=None, base=None, send=False):
     """Put *text* in the compose folder of *application* (default: the running panel used most
     recently). With *send*, the panel sends it, if its user has allowed outside programs to
-    send this session (else it only fills the box). Returns the panel entry it went to;
+    send (else it only fills the box). Returns the panel entry it went to;
     raises LookupError when there is none."""
     text = clean(text)
     if not text:
@@ -417,7 +417,7 @@ def agent_prompt(application, level='watch', python=None):
     if level in ('send', 'takeover'):
         lines += [
             '',
-            'I allowed you to send messages to the model through the chat (this session only). Send '
+            'I allowed you to send messages to the model through the chat (until I untick it in the Tools menu). Send '
             'only when I ask you to or after I say yes to a message you propose; write it as if from me:',
             f'    {command} --send {app} "the message"',
             f'(or --file message.txt). Without --send, the text only fills my message box: {command} {app} "text".',
@@ -459,7 +459,7 @@ def main(argv=None):
     parser.add_argument('--app', help='the application (default: the open panel used most recently)')
     parser.add_argument('--file', help='read the text from this UTF-8 file, - for standard input')
     parser.add_argument('--send', action='store_true',
-                        help='send it (only if the panel allows outside programs to send this session)')
+                        help='send it (only if the panel allows outside programs to send)')
     parser.add_argument('--watch', action='store_true', help='follow the conversation as it happens')
     parser.add_argument('--from-start', action='store_true', help='--watch: the whole current chat first')
     parser.add_argument('--seconds', type=float, help='--watch: stop after this long')

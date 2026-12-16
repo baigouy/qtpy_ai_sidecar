@@ -292,6 +292,38 @@ def test_the_model_gets_an_outside_result_whole(monkeypatch):
     panel.shutdown()
 
 
+def test_several_outside_results_are_sized_together_for_the_model(monkeypatch):
+    # each fits alone, not both: the second is cut for the model (and the chat says so);
+    # the outside program still gets both whole
+    async def long_result(self, ident, arguments, emit):
+        return {'is_error': False, 'content': 'x' * 45000 + ' THE-END'}
+    monkeypatch.setattr(FakeHub, 'execute', long_result)
+    panel = takeover_panel(monkeypatch)
+    panel.engine.config.context_tokens, panel.engine.config.output_tokens = 25000, 1000
+    shown = []
+    monkeypatch.setattr(panel, 'add_message', lambda role, text: shown.append(text) or widgets.QVBoxLayout())
+    chosen, ident = compose.write_calls({'tool_calls': [{'name': 'edit_panel_letters', 'arguments': {}}] * 2})
+    panel.check_compose()
+    result = compose.wait_result(chosen['folder'], ident, seconds=1)
+    assert all(r['result'].endswith('THE-END') for r in result['ran'])
+    note = panel.engine.messages[-2]['content']
+    assert note.count('THE-END') == 1 and 'CUT: only the first' in note
+    assert any("did not fit this model's context" in t for t in shown)
+    panel.shutdown()
+
+
+def test_a_small_context_keeps_at_most_a_quarter_of_it_for_a_result():
+    # the 24,000-character floor alone overflowed a model with an 8k context
+    panel = dock()
+    engine = panel.engine
+    engine.config.context_tokens, engine.config.output_tokens = 8000, 3000   # no free room left: the floor applies
+    fitted = engine._fitted('x' * 30000, lambda *a: None)
+    assert 'CUT: only the first' in fitted and fitted.index('\n[CUT') <= 8000 * 3 // 4   # a quarter, 3 characters a token
+    engine.config.context_tokens = 200000                       # a large context: the result goes whole
+    assert engine._fitted('x' * 30000, lambda *a: None) == 'x' * 30000
+    panel.shutdown()
+
+
 def test_a_takeover_waits_for_a_running_reply_and_bad_requests_are_refused(monkeypatch):
     panel = takeover_panel(monkeypatch)
     panel.busy = True

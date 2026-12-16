@@ -171,15 +171,20 @@ class Engine:
         return [m for i, m in enumerate(self.messages)
                 if i < last or not (m['role'] == 'system' and m['content'].startswith(prefix))]
 
-    def _fitted(self, content, emit):
+    def _fitted(self, content, emit, extra=()):
         """A tool result as the model gets it: whole, unless the context cannot hold it (user
         2026-12-16: no fixed cut; 24,000 characters dropped the end of results without a word
-        to the user). A cut is told to the model and shown in the chat."""
+        to the user). A cut is told to the model and shown in the chat. *extra*: messages not
+        in the history yet that will go with it (the other results of the same outside reply)."""
         document = content.startswith(WHOLE_DOCUMENT)
         free = (self.config.usable_context() - self.config.output_tokens
-                - self._tokens(self._outgoing()) - 4000)       # tool schemas, guidance, the answer's turn
+                - self._tokens(self._outgoing() + list(extra)) - 4000)   # tool schemas, guidance, the answer's turn
         per_token = DOCUMENT_CHARS_PER_TOKEN if document else 3
-        room = max(24000, int(free * per_token / getattr(self, '_token_ratio', 1.0)))
+        ratio = getattr(self, '_token_ratio', 1.0)
+        # a result always keeps a useful start, even with the context full (the estimate may be
+        # off), but at most a quarter of the context: 24,000 characters overflowed an 8k model
+        floor = min(24000, int(self.config.usable_context() * per_token / ratio / 4))
+        room = max(floor, int(free * per_token / ratio))
         if len(content) <= room:
             return content
         self.record('result_cut', {'shown': room, 'total': len(content)}, emit)
