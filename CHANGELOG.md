@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.26 — 2026-12-16
+
+- Nothing the model read is cut without a word: a tool result goes whole while the context holds it; cut only when it cannot (at most a quarter of a small context kept), and the chat says so. Older results are shortened, and the local model's conversation summarized, only once the context is 90% full (it was always, and from 60%), with a message in the chat.
+- A stopped reply (step or output limit) speaks of the application's own changes: "in the figure (Undo...)" only in PyFigures.
 
 - Compose inbox (`python -m qtpy_ai_sidecar.compose`): another program, e.g. a coding agent reminding the user of their last question, puts text in the chat's message box; not sent, a note says where it came from (`compose.py`, README *Compose inbox*). `--send` sends it, only while the user has ticked Tools > **Let outside programs send messages** (off at every start unless kept); `--watch` follows the conversation as it happens (messages, replies, tool calls and results, errors). Takeover: `--call TOOL --args JSON` / `--reply FILE` run the application's tools as if the model had, only while Tools > **Let outside programs run tools (this session)** is ticked and no reply runs; the model's conversation gets the calls and results.
 - Tools > **Coding agent copilot (copy its prompt)**: one click sets what a coding agent may do (watch only; watch and send; watch, send and take over) and copies the prompt to paste into it, with this application's commands; a message in the chat says so, with a button to copy it again.
