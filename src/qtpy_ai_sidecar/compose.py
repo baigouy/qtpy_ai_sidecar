@@ -379,6 +379,79 @@ def follow(application=None, base=None, from_start=False, seconds=None, everythi
         time.sleep(poll)
 
 
+LEVELS = ('watch', 'send', 'takeover')
+
+
+def _quoted(text):
+    return f'"{text}"' if re.search(r'[\s&()]', text) else text
+
+
+def agent_prompt(application, level='watch', python=None):
+    """The prompt the panel's "Coding agent copilot" menu copies (user 2026-12-16: "a one
+    click mode to launch this copilot and copy the prompt to the clipboard so the cloud LLM
+    knows what it has to do"): what the agent may do (*level*: watch, send or takeover, as the
+    user just allowed), with the exact commands for this application and this Python."""
+    if level not in LEVELS:
+        raise ValueError(f'level must be one of {", ".join(LEVELS)}')
+    frozen = getattr(sys, 'frozen', False)
+    python = python or ('python' if frozen else Path(sys.executable).as_posix())
+    command = f'{_quoted(python)} -m qtpy_ai_sidecar.compose'
+    app = f'--app {_quoted(application)}'
+    lines = [
+        f'Be my copilot for the AI assistant (chat panel) in {application}, which runs on this computer. '
+        'You need to be able to run commands on this computer (Claude Code or another coding agent).',
+        '',
+        'Follow the conversation in the background, and keep it running:',
+        f'    {command} --watch --from-start {app}',
+        'It prints YOU: (my messages), MODEL: (its replies), -> tool calls the model makes with their '
+        'arguments, <- their results (cut at 400 characters), => OUTSIDE / OUTSIDE: (calls and replies '
+        'made from outside), and [kind] for errors, stops and restarts. Add --all for every logged event.',
+        '',
+        'Your job: read what the model does as it happens, tell me when it goes wrong (a wrong tool or '
+        'wrong arguments, a damaged result, a claim its tool results do not support, a loop) and say '
+        'what it should have done. Answer my questions about it.',
+    ]
+    if frozen:
+        lines += ['', 'If that command fails, use a Python with the sidecar installed '
+                      '(pip install qtpy-ai-sidecar) instead of "python".']
+    if level in ('send', 'takeover'):
+        lines += [
+            '',
+            'I allowed you to send messages to the model through the chat (this session only). Send '
+            'only when I ask you to or after I say yes to a message you propose; write it as if from me:',
+            f'    {command} --send {app} "the message"',
+            f'(or --file message.txt). Without --send, the text only fills my message box: {command} {app} "text".',
+        ]
+    else:
+        lines += [
+            '',
+            'You may not send messages: if I want you to, write the text into my message box instead '
+            '(I read it and press Send myself):',
+            f'    {command} {app} "the text"',
+        ]
+    if level == 'takeover':
+        lines += [
+            '',
+            'I also allowed you to run the application\'s tools yourself, as if the model had, when it '
+            'did badly and you can do better (this session only). Ask me first, unless I told you to '
+            'take over. Take the tool names and argument shapes from the model\'s own calls in the watch, '
+            'and look at the current state (a list or read tool) before changing anything:',
+            f'    {command} --call TOOL --args \'{{"name": "value"}}\' {app}',
+            f'    {command} --reply answer.json {app}    (answer.json: {{"content": "what you did", '
+            '"tool_calls": [{"name": "...", "arguments": {}}]})',
+            '(Windows PowerShell 5 drops the double quotes inside --args: use bash, or --reply with a file.) '
+            'It waits for the result and prints it; exit code 0 = every call worked, 1 = a call failed or '
+            'the chat refused, 2 = no result yet (a reply is running, or the panel is closed). The model '
+            'is told what you did, so its next reply builds on it.',
+        ]
+    lines += [
+        '',
+        f'{command} --list shows the chat panels. Never put a key, token or password in a message or a '
+        'tool call. Stop the watch when we are done.',
+    ]
+    return '\n'.join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m qtpy_ai_sidecar.compose',
                                      description='Put text in a sidecar chat input box (never sent).')

@@ -723,6 +723,16 @@ class AssistantDock(QDockWidget):
         self.outside_tools_action.setToolTip('A coding agent or script may run this application\'s tools '
                                              'through this chat, as if the model had '
                                              '(python -m qtpy_ai_sidecar.compose --call). Off at every start.')
+        # one click (user 2026-12-16): set what the agent may do and copy its prompt
+        copilot = tools_menu.addMenu('Coding agent copilot (copy its prompt)')
+        copilot.setToolTipsVisible(True)
+        for label, level, tip in (
+                ('Watch only', 'watch', 'The agent follows the chat and tells you when the model goes wrong'),
+                ('Watch and send messages', 'send', 'Also lets it send messages to the model (this session)'),
+                ('Watch, send and take over tools', 'takeover',
+                 'Also lets it run this application\'s tools itself, as if the model had (this session)')):
+            action = copilot.addAction(label, lambda level=level: self.start_copilot(level))
+            action.setToolTip(tip)
         self.tools_button.setMenu(tools_menu)
         top.addWidget(self.tools_button)
         root.addLayout(top)
@@ -904,6 +914,21 @@ class AssistantDock(QDockWidget):
             self.compose_timer.setInterval(1000)
             self.compose_timer.timeout.connect(self.check_compose)
             self.compose_timer.start()
+
+    def start_copilot(self, level):
+        """Tools > Coding agent copilot: set the two outside-program permissions to *level*
+        (watch: both off; send: sending; takeover: both) for this session, and put the prompt
+        for a coding agent (Claude Code...) on the clipboard."""
+        from . import compose
+        self.outside_send_action.setChecked(level in ('send', 'takeover'))
+        self.outside_tools_action.setChecked(level == 'takeover')
+        prompt = compose.agent_prompt(self.engine.config.application, level)
+        if copy_with_feedback(prompt):
+            self.status.setText('Copilot prompt copied: paste it into Claude Code (or another coding agent '
+                                'that runs commands on this computer).')
+        else:
+            self.status.setText('The clipboard refused the copilot prompt.')
+        return prompt
 
     def check_compose(self):
         """A text waiting in the compose folder: sent when it asks to be and the user allows

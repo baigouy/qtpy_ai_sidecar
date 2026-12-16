@@ -290,3 +290,24 @@ def test_the_takeover_command_line(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert answer['code'] == 0 and '"ok": true' in out and FakeHub.calls == [('edit_panel_letters', {'bold': True})]
     panel.shutdown()
+
+
+def test_the_copilot_menu_sets_the_permissions_and_copies_a_prompt_for_the_level():
+    # user 2026-12-16: one click to start a coding-agent copilot, its prompt on the clipboard
+    panel = dock('My App')
+    labels = [a.text() for a in panel.tools_button.menu().actions()[-1].menu().actions()]
+    assert labels == ['Watch only', 'Watch and send messages', 'Watch, send and take over tools']
+    expected = {'watch': (False, False), 'send': (True, False), 'takeover': (True, True)}
+    for level in ('takeover', 'send', 'watch'):                 # each level also turns the others off
+        prompt = panel.start_copilot(level)
+        assert (panel.outside_send_action.isChecked(), panel.outside_tools_action.isChecked()) == expected[level]
+        assert QApplication.clipboard().text() == prompt and 'Copilot prompt copied' in panel.status.text()
+        assert '--watch --from-start --app "My App"' in prompt and 'key, token or password' in prompt
+        assert ('--send --app' in prompt) == (level != 'watch')
+        assert ('--call TOOL' in prompt) == (level == 'takeover')
+    with pytest.raises(ValueError):
+        compose.agent_prompt('Demo', 'everything')
+    assert compose.agent_prompt('Demo', python='C:/My Python/python.exe').startswith('Be my copilot')
+    assert '"C:/My Python/python.exe" -m qtpy_ai_sidecar.compose --watch --from-start --app Demo' in \
+        compose.agent_prompt('Demo', python='C:/My Python/python.exe')
+    panel.shutdown()

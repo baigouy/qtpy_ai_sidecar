@@ -397,7 +397,8 @@ def test_provider_button_and_mcp_export(tmp_path, monkeypatch):
     labels = [a.text() for a in dock.tools_button.menu().actions()]
     assert labels == ['Import MCP configuration…', 'Export MCP configuration…', '', 'Embeddings (optional)…',
                       '', 'Let outside programs send messages (this session)',     # compose.py --send, 2026-12-16
-                      'Let outside programs run tools (this session)']             # compose.py --call
+                      'Let outside programs run tools (this session)',             # compose.py --call
+                      'Coding agent copilot (copy its prompt)']
     out = tmp_path / 'out.json'
     monkeypatch.setattr(widgets.QFileDialog, 'getSaveFileName', staticmethod(lambda *a, **k: (str(out), '')))
     dock.export_servers()
