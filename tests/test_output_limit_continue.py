@@ -57,7 +57,7 @@ def test_running_out_of_room_asks_to_continue(tmp_path):
     asyncio.run(engine.turn('can you draw ROIs over every cell in e', lambda *a: events.append(a)))
     replies = [v for k, v in events if k == 'assistant']
     assert len(calls) == 2 and 'Should I go on?' in replies[-1] and '- Continue' in replies[-1]
-    assert 'changes made so far are in the figure' in replies[-1]
+    assert 'What was already done is kept.' in replies[-1] and 'figure' not in replies[-1]
     assert not any(k == 'error' for k, *_ in events)
     assert 'output_limit' in engine.journal.path.read_text(encoding='utf-8')
     asyncio.run(engine.turn('Continue', lambda *a: events.append(a)))
@@ -95,7 +95,28 @@ def test_the_step_limit_asks_to_continue(tmp_path):
     assert 'used all its tool steps' in model.notes[4]
 
 
-@pytest.mark.parametrize('text', ['Stop here', 'please make the letters bold', 'yes but make them yellow'])
+def test_a_stopped_turn_speaks_the_applications_words(tmp_path):
+    """2026-12-16: litsearch's chat said its changes were "in the figure"."""
+    from qtpy_ai_sidecar.adapters.pyfigures import PyFiguresAdapter
+    engine = Engine(Config(state_dir=str(tmp_path)), backend=object())
+    assert 'figure' not in engine._done_so_far(True)
+    engine.adapter = PyFiguresAdapter(tmp_path / 'descriptor.json')
+    assert 'in the figure' in engine._done_so_far(True)
+    assert engine._done_so_far(False) == 'Nothing was changed yet. '
+
+
+def test_the_stop_tooltip_names_undo_only_where_there_is_one(tmp_path):
+    from qtpy_ai_sidecar.adapters.pyfigures import PyFiguresAdapter
+    from qtpy_ai_sidecar.widgets import AssistantDock
+
+    def tip(adapter):
+        return AssistantDock.stop_tip(SimpleNamespace(engine=SimpleNamespace(adapter=adapter)))
+
+    assert tip(object()) == 'Stop here: the changes already made stay'
+    assert 'Undo removes them' in tip(PyFiguresAdapter(tmp_path / 'descriptor.json'))
+
+
+@pytest.mark.parametrize('text', ['Stop here','please make the letters bold', 'yes but make them yellow'])
 def test_another_message_after_the_limit_is_a_new_request(tmp_path, text):
     """The buttons never block: typing something else is as if "Stop here" was pressed."""
     calls, model = [], LongThinker()

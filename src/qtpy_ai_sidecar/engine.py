@@ -206,6 +206,13 @@ class Engine:
             out.append(m)
         return out
 
+    def _done_so_far(self, edited):
+        """What a stopped turn says of its work, in the application's words (litsearch said
+        "in the figure (the Undo button...)", 2026-12-16)."""
+        if not edited:
+            return 'Nothing was changed yet. '
+        return getattr(self.adapter, 'changes_note', 'What was already done is kept. ')
+
     def record(self, kind, value, emit):
         self.journal.record(kind, value)
         emit(kind, value)
@@ -480,8 +487,7 @@ class Engine:
                         # a long task is not an error: ask whether to go on (user, 2026-11-13: "rather than
                         # blunt stop the model could ask whether it should stop or continue")
                         self.journal.record('output_limit', {'limit': exc.limit, 'edited': edited, 'step': step + 1})
-                        done = ('The changes made so far are in the figure (the Undo button of this reply takes them '
-                                'back). ' if edited else 'Nothing was changed yet. ')
+                        done = self._done_so_far(edited)
                         content = (f'I ran out of room before finishing: one step of my answer may use at most '
                                    f'{exc.limit:,} tokens, and this one needed more. {done}Nothing was done halfway.\n\n'
                                    f'Should I go on?\n- Continue\n- Stop here')
@@ -826,8 +832,7 @@ class Engine:
                 # all steps used: as for the output limit, ask instead of ending on an error
                 # ("segment nuclei in d": 32 steps of placing ellipses by eye, 2026-11-13)
                 self.journal.record('step_limit', {'steps': self.config.max_steps, 'edited': edited})
-                done = ('The changes made so far are in the figure (the Undo button of this reply takes them back). '
-                        if edited else 'Nothing was changed yet. ')
+                done = self._done_so_far(edited)
                 content = (f'I used all {self.config.max_steps} steps allowed for one request before finishing. {done}'
                            f'\n\nShould I go on?\n- Continue\n- Stop here')
                 self._awaiting_continue = 'steps'

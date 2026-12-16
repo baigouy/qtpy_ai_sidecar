@@ -10,6 +10,9 @@ import urllib.request
 
 
 class PyFiguresAdapter:
+    has_undo = True                     # each reply gets an Undo button (the Stop tooltip says so)
+    # said when a turn stops before finishing (engine._done_so_far)
+    changes_note = 'The changes made so far are in the figure (the Undo button of this reply takes them back). '
 
     def __init__(self, descriptor):
         self.descriptor = Path(descriptor)
