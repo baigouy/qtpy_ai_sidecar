@@ -255,6 +255,43 @@ def test_a_takeover_runs_through_the_application_and_the_model_learns_of_it(monk
     panel.shutdown()
 
 
+def test_the_send_permission_is_kept_after_a_restart_only_when_the_user_asks(tmp_path):
+    """User 2026-12-16: "I wanted you to send things directly not have me be just a press
+    button" (every restart switched the permission off)."""
+    def panel():
+        return AssistantDock(Config(application='Demo', state_dir=str(tmp_path)))
+    first = panel()
+    first.outside_send_action.setChecked(True)          # this session only
+    first.shutdown()
+    second = panel()
+    assert not second.outside_send_action.isChecked()
+    second.outside_keep_action.setChecked(True)
+    assert second.outside_send_action.isChecked()
+    second.shutdown()
+    third = panel()
+    assert third.outside_send_action.isChecked() and third.outside_keep_action.isChecked()
+    assert not third.outside_tools_action.isChecked()   # running tools: never kept
+    third.outside_send_action.setChecked(False)         # revoked
+    third.shutdown()
+    last = panel()
+    assert not last.outside_send_action.isChecked() and not last.outside_keep_action.isChecked()
+    last.shutdown()
+
+
+def test_the_model_gets_an_outside_result_whole(monkeypatch):
+    """User 2026-12-16: no fixed cuts (outside results were cut to 4,000 characters)."""
+    async def long_result(self, ident, arguments, emit):
+        return {'is_error': False, 'content': 'x' * 30000 + ' THE-END'}
+    monkeypatch.setattr(FakeHub, 'execute', long_result)
+    panel = takeover_panel(monkeypatch)
+    chosen, ident = compose.write_calls({'tool_calls': [{'name': 'edit_panel_letters', 'arguments': {}}]})
+    panel.check_compose()
+    result = compose.wait_result(chosen['folder'], ident, seconds=1)
+    assert result['ran'][0]['result'].endswith('THE-END')
+    assert 'THE-END' in panel.engine.messages[-2]['content']
+    panel.shutdown()
+
+
 def test_a_takeover_waits_for_a_running_reply_and_bad_requests_are_refused(monkeypatch):
     panel = takeover_panel(monkeypatch)
     panel.busy = True

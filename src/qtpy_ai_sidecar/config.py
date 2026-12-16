@@ -36,10 +36,10 @@ class Config:
     # done"): 30 s cut reasoning models off (Mistral Large 4 thinks 30-110 s); 60 s by
     # default, set in the settings (user, 2026-11-18: "not more than 1 min, a parameter")
     response_timeout_s: int = 60
-    compact_history: bool = True  # false: send every earlier tool result in full (the behaviour before 2026-10-27)
-    # Compact history and searches once the payload fills this share of the context; 0 = always (default).
-    # 0.5 was tried on 2026-10-27: Qwen 9B never crossed it yet was no faster, and Qwen3.5-4B did worse.
-    compact_from: float = 0.0
+    compact_history: bool = True  # false: never shorten earlier tool results
+    # Older tool results and searches are shortened only once the payload fills this share of the
+    # context, and the chat says so (user 2026-12-16; it was 0 = always, without a word).
+    compact_from: float = 0.9
     # the line always shown under the chat; empty = DEFAULT_NOTICE
     notice: str = ''
     # the line added when the provider is online (data leaves the computer);

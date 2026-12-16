@@ -77,12 +77,14 @@ SYSTEM = '''You are an assistant for the connected application. Speak plainly an
 
 
 # A tool whose text reply starts with this hands over a whole document: it is sent as plain text,
-# up to what the context holds (not the 24,000 characters of other results), and stays in full
-# for the following questions.
+# up to what the context holds, and stays in full for the following questions, even when
+# older results are shortened.
 WHOLE_DOCUMENT = '[WHOLE_DOCUMENT'
 # running text measured 3.86 characters a token (a 1.1M-character thesis = 286,771 tokens,
 # 2026-12-07); at the general 3 a document that fits was refused
 DOCUMENT_CHARS_PER_TOKEN = 3.7
+# nothing the model read is shortened or summarized away before this share of the context
+OUT_OF_ROOM = 0.9
 
 
 def whole_document(message):
@@ -115,9 +117,12 @@ class Engine:
         self._sees_images = None   # vision.detect(config), asked once at the first turn
 
     # Small local models ran out of context mostly on old tool results: every
-    # search returns full schemas and they stayed in the history. What is SENT
-    # is shortened; self.messages and the journal keep every full result.
+    # search returns full schemas and they stayed in the history. When the context
+    # is running out (config compact_from), what is SENT is shortened and the chat
+    # says so; self.messages and the journal keep every full result. Never while
+    # there is room (user 2026-12-16).
     OLD_RESULT_CHARS = 1500
+    SHORTENED = '[Older result shortened to save context'
     KEEP_RECENT_DISCOVERY = 2
 
     def _learn_token_ratio(self, sent, usage):
@@ -132,11 +137,11 @@ class Engine:
         """size_estimate, corrected by what the server reported (never below it)."""
         return int(size_estimate(messages) * getattr(self, '_token_ratio', 1.0))
 
-    # Optionally compact only once the context is filling (config compact_from); the default 0
-    # compacts always, which tested best overall.
     def _tight(self, extra=()):
-        estimate = size_estimate(self.messages + list(extra)) + self.config.output_tokens
-        return estimate > getattr(self.config, 'compact_from', 0.0) * self.config.usable_context()
+        """Running out of room: the whole history and the answer would fill more than
+        config compact_from of the context."""
+        estimate = self._tokens(self.messages + list(extra)) + self.config.output_tokens
+        return estimate > getattr(self.config, 'compact_from', OUT_OF_ROOM) * self.config.usable_context()
 
     def _outgoing(self, extra=()):
         if not getattr(self.config, 'compact_history', True) or not self._tight(extra):
@@ -152,7 +157,7 @@ class Engine:
                     and not whole_document(m)):
                 turn, discovery = meta
                 if turn < self._turn or discovery:
-                    m = dict(m, content=content[:400] + f'\n[Older result shortened to save context ({len(content)} chars). '
+                    m = dict(m, content=content[:400] + f'\n{self.SHORTENED} ({len(content)} chars). '
                              + ('Current state is in CURRENT_HOST_STATE; inspect again if needed.]' if turn < self._turn
                                 else 'Search again or call the operation; its exact schema is returned on a wrong argument.]'))
             out.append(m)
@@ -297,7 +302,7 @@ class Engine:
             'thinking_budget', 'context_tokens', 'output_tokens', 'max_steps')}, emit)
         if self.uncertain:
             raise RuntimeError('An earlier tool outcome is uncertain. Check the application, then use Acknowledge inspection before another request. No action replayed.')
-        self._turn += 1           # earlier turns' results now go out shortened
+        self._turn += 1           # earlier turns' results may be shortened when room runs out
         if self._sees_images is None:
             self._sees_images = await asyncio.to_thread(vision.detect, self.config)
             self.record('vision', {'images_sent_to_model': self._sees_images,
@@ -312,7 +317,7 @@ class Engine:
         if self.config.provider == 'local':
             # a whole document is left out of this count: compressing would only drop it
             dialogue = [m for m in self._outgoing() if not whole_document(m)]
-            if self._tokens(dialogue) + self.config.output_tokens > 0.6 * self.config.usable_context():
+            if self._tokens(dialogue) + self.config.output_tokens > OUT_OF_ROOM * self.config.usable_context():
                 try:
                     await self.compact(emit)
                 except Exception as exc:          # Compress stays available by hand
@@ -435,6 +440,10 @@ class Engine:
                             'If the whole request is done, answer the user now in plain text with what was done. If part of '
                             'it is still to do, do that part next.'}]
                     tight = self._tight(guidance)
+                    shortened = sum(self.SHORTENED in str(m.get('content')) for m in messages if m.get('role') == 'tool')
+                    if shortened and getattr(self, '_told_shortened', None) != self._turn:
+                        self._told_shortened = self._turn          # said once a request
+                        self.record('history_shortened', {'results': shortened}, emit)
                     self.context(emit, messages)
                     emit('status', f'Thinking — step {step + 1}/{self.config.max_steps}')
                     # only a model run on this computer: an online provider enforces its own limit

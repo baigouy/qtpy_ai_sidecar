@@ -710,12 +710,16 @@ class AssistantDock(QDockWidget):
         tools_menu.addSeparator()
         tools_menu.addAction('Embeddings (optional)…', self.embeddings_settings)
         tools_menu.addSeparator()
-        # compose.py --send: off at every start, never saved (another program then talks to
-        # the model in the user's name, so the user turns it on for this session only)
-        self.outside_send_action = tools_menu.addAction('Let outside programs send messages (this session)')
+        # compose.py --send: off unless the user ticks it (another program then talks to the
+        # model in the user's name); "keep" saves that choice (user 2026-12-16: "I wanted you to
+        # send things directly not have me be just a press button": every restart undid it)
+        self.outside_send_action = tools_menu.addAction('Let outside programs send messages')
         self.outside_send_action.setCheckable(True)
         self.outside_send_action.setToolTip('A coding agent or script may send messages through this chat '
-                                            '(python -m qtpy_ai_sidecar.compose --send). Off at every start.')
+                                            '(python -m qtpy_ai_sidecar.compose --send). Off at every start '
+                                            'unless kept below.')
+        self.outside_keep_action = tools_menu.addAction('…and keep allowing it after restarts')
+        self.outside_keep_action.setCheckable(True)
         # compose.py --call / --reply: the outside program runs the application's tools itself
         # (taking over from a model that went wrong); separate, since it edits directly
         self.outside_tools_action = tools_menu.addAction('Let outside programs run tools (this session)')
@@ -914,6 +918,29 @@ class AssistantDock(QDockWidget):
             self.compose_timer.setInterval(1000)
             self.compose_timer.timeout.connect(self.check_compose)
             self.compose_timer.start()
+        if self._outside_send_kept():
+            self.outside_keep_action.setChecked(True)
+            self.outside_send_action.setChecked(True)
+            self.status.setText('Outside programs may send messages (kept: Tools menu).')
+        self.outside_keep_action.toggled.connect(self._keep_outside_send)
+        self.outside_send_action.toggled.connect(
+            lambda on: on or self.outside_keep_action.setChecked(False))     # unticked: revoked
+
+    def _outside_send_file(self):
+        return self.engine.config.storage() / 'outside.json'
+
+    def _outside_send_kept(self):
+        try:
+            return json.loads(self._outside_send_file().read_text(encoding='utf-8')).get('send') is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _keep_outside_send(self, keep):
+        if keep:
+            self.outside_send_action.setChecked(True)
+        path = self._outside_send_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'send': bool(keep)}), encoding='utf-8')
 
     def start_copilot(self, level):
         """Tools > Coding agent copilot: set the two outside-program permissions to *level*
@@ -1030,7 +1057,7 @@ class AssistantDock(QDockWidget):
                 journal.record('outside_tool_call', call)
                 try:
                     text = session.call(lambda hub, c=call: P.run_step(hub, P.Step(request='outside', turn=0, call=c['name'], arguments=c['arguments'])))
-                    ran.append({'name': call['name'], 'ok': True, 'result': text[:4000]})
+                    ran.append({'name': call['name'], 'ok': True, 'result': self.engine._fitted(text, self.emit)})
                 except Exception as exc:
                     ran.append({'name': call['name'], 'ok': False, 'error': f'{type(exc).__name__}: {exc}'[:2000]})
                 journal.record('tool_result', ran[-1])
@@ -1273,6 +1300,9 @@ class AssistantDock(QDockWidget):
         elif kind == 'result_cut':
             self.add_message('assistant', f"A tool result did not fit this model's context: it was given only the "
                                           f"first {value['shown']:,} of {value['total']:,} characters.")
+        elif kind == 'history_shortened':
+            self.add_message('assistant', f"The model's context is nearly full: {value['results']} older tool "
+                                          "result(s) are now sent to it shortened. Ask it to read again what you need.")
         elif kind == 'compression':
             self.add_message('assistant',f"Compressed working context: ≈{value['estimated_before']:,} → ≈{value['estimated_after']:,} tokens. Full conversation retained in the local log.")
         elif kind == 'error':

@@ -8,8 +8,8 @@ note saying where it came from; it is not sent: the user reads it and presses Se
 To talk to the model from outside while following what it does (user, same day: "send from
 here and read the answers at the same time, a parallel analysis of what the 3rd party model
 does"), --send asks the panel to send the text itself. The panel does so only while its user
-has ticked Tools > "Let outside programs send messages" (off at every start, never saved);
-otherwise the text only fills the box. --watch prints the conversation as it happens (the
+has ticked Tools > "Let outside programs send messages" (off at every start, unless the user
+also ticked "keep allowing it after restarts"); otherwise the text only fills the box. --watch prints the conversation as it happens (the
 panel's chat log: messages, replies, tool calls and results, errors).
 
     <sidecar folder>/compose/next.txt    a text for the box (UTF-8); taken within a second
@@ -300,7 +300,7 @@ def wait_result(path, ident, seconds=300, poll=.2):
 # ---- following the conversation --------------------------------------------------------
 
 SHOWN = {'user': 'YOU', 'assistant': 'MODEL'}
-NOTED = ('error', 'server_restart', 'step_limit', 'output_limit', 'result_cut', 'compression', 'vision')
+NOTED = ('error', 'server_restart', 'step_limit', 'output_limit', 'result_cut', 'history_shortened', 'compression', 'vision')
 
 
 def _short(value, limit):
