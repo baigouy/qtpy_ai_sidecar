@@ -166,15 +166,21 @@ class Engine:
         return [m for i, m in enumerate(self.messages)
                 if i < last or not (m['role'] == 'system' and m['content'].startswith(prefix))]
 
-    def _document_limit(self, content):
-        """*content* (a whole document) cut to what the context still holds."""
+    def _fitted(self, content, emit):
+        """A tool result as the model gets it: whole, unless the context cannot hold it (user
+        2026-12-16: no fixed cut; 24,000 characters dropped the end of results without a word
+        to the user). A cut is told to the model and shown in the chat."""
+        document = content.startswith(WHOLE_DOCUMENT)
         free = (self.config.usable_context() - self.config.output_tokens
                 - self._tokens(self._outgoing()) - 4000)       # tool schemas, guidance, the answer's turn
-        room = max(24000, int(free * DOCUMENT_CHARS_PER_TOKEN / getattr(self, '_token_ratio', 1.0)))
+        per_token = DOCUMENT_CHARS_PER_TOKEN if document else 3
+        room = max(24000, int(free * per_token / getattr(self, '_token_ratio', 1.0)))
         if len(content) <= room:
             return content
+        self.record('result_cut', {'shown': room, 'total': len(content)}, emit)
+        where = 'which page the text stops at' if document else 'that part of the result is missing'
         return content[:room] + (f'\n[CUT: only the first {room:,} of {len(content):,} characters fit this model\'s '
-                                 'context. Tell the user which page the text stops at; never infer the rest.]')
+                                 f'context. Tell the user {where}; never infer the rest.]')
 
     @staticmethod
     def _latest_image_only(messages):
@@ -708,9 +714,8 @@ class Engine:
                         text_result = result.get('content')
                         if (not result.get('is_error') and isinstance(text_result, str)
                                 and text_result.startswith(WHOLE_DOCUMENT)):
-                            serialized = self._document_limit(text_result)
-                        elif len(serialized) > 24000:
-                            serialized = serialized[:24000] + '\n[Result truncated for model context; full result retained in local log. Inspect smaller scope; never infer omitted success.]'
+                            serialized = text_result
+                        serialized = self._fitted(serialized, emit)
                         self.messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': serialized})
                         self._tool_meta[call['id']] = (self._turn, bool(discovery_call))
                         emit('tool_result', {'is_error': result.get('is_error', False)})

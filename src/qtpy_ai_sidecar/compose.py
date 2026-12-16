@@ -300,7 +300,7 @@ def wait_result(path, ident, seconds=300, poll=.2):
 # ---- following the conversation --------------------------------------------------------
 
 SHOWN = {'user': 'YOU', 'assistant': 'MODEL'}
-NOTED = ('error', 'server_restart', 'step_limit', 'output_limit', 'compression', 'vision')
+NOTED = ('error', 'server_restart', 'step_limit', 'output_limit', 'result_cut', 'compression', 'vision')
 
 
 def _short(value, limit):

@@ -77,9 +77,31 @@ def test_a_whole_document_is_sent_in_full_and_stays_for_the_next_question(tmp_pa
     assert later[:end] == first[:end] and later[end]['content'].startswith(first[end]['content'])
 
 
-def test_an_ordinary_long_result_is_still_cut(tmp_path):
+def test_an_ordinary_long_result_goes_whole_when_it_fits(tmp_path):
+    """2026-12-16: the fixed 24,000-character cut is gone."""
     _, model = _chat(tmp_path, 'x' * 100000)
-    assert len(_tool_message(model.sent[1])) < 25000
+    sent = _tool_message(model.sent[1])
+    assert sent.count('x') >= 100000 and '[CUT' not in sent
+
+
+@pytest.mark.parametrize('characters', [24_001, 90_000, 600_000])
+def test_no_fixed_cap_on_tool_results_ever_again(tmp_path, characters):
+    """User 2026-12-16, about the 24,000-character cut: "i never asked for that and i don't want
+    that". Whatever its size, a result the context holds reaches the model to its last character."""
+    text = 'x' * characters + ' THE-END'
+    _, model = _chat(tmp_path, text, context_tokens=327680)
+    assert 'THE-END' in _tool_message(model.sent[1])
+
+
+def test_a_result_the_context_cannot_hold_is_cut_and_both_are_told(tmp_path):
+    seen = []
+    model, hub = Model(), Hub('x' * 200000)
+    engine = Engine(Config(state_dir=str(tmp_path), context_tokens=32768), backend=model, hub_factory=lambda *a: hub)
+    asyncio.run(engine.turn('Read it', lambda kind, value: seen.append((kind, value))))
+    sent = _tool_message(model.sent[1])
+    assert 24000 <= len(sent) < 200000 and '[CUT: only the first' in sent
+    cut = next(value for kind, value in seen if kind == 'result_cut')
+    assert cut['shown'] < cut['total']
 
 
 def test_a_document_larger_than_the_context_is_cut_and_says_so(tmp_path):

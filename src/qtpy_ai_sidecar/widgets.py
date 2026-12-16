@@ -1270,8 +1270,11 @@ class AssistantDock(QDockWidget):
             # line (its raw JSON filled several lines, then vanished at the next update)
             self.last_usage = value if isinstance(value, dict) else None
             self.show_context()
+        elif kind == 'result_cut':
+            self.add_message('assistant', f"A tool result did not fit this model's context: it was given only the "
+                                          f"first {value['shown']:,} of {value['total']:,} characters.")
         elif kind == 'compression':
-            self.add_message('assistant', f"Compressed working context: ≈{value['estimated_before']:,} → ≈{value['estimated_after']:,} tokens. Full conversation retained in the local log.")
+            self.add_message('assistant',f"Compressed working context: ≈{value['estimated_before']:,} → ≈{value['estimated_after']:,} tokens. Full conversation retained in the local log.")
         elif kind == 'error':
             self.last_assistant = ''
             self.add_message('assistant', 'Could not complete: ' + str(value))
