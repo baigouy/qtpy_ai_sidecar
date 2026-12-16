@@ -1,18 +1,21 @@
 """Optional owned llama.cpp process. Never installs globally or stops other servers."""
 import asyncio
 import atexit
+import logging
 import re
 import secrets
 import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 import httpx
 
 # The model server must never outlive the application (found 2026-11-23: PyFigures force-exits,
 # and on Windows a child process survives its parent, keeping ~16 GB of graphics memory).
 _RUNNING = set()
+logger = logging.getLogger(__name__)
 
 
 def stop_all():
@@ -134,6 +137,9 @@ def vision_projector(settings, context_tokens=0):
     except OSError:
         return None
     return found[0] if found else None
+
+
+FROZEN_PROBE_SECONDS = 30     # a server that cannot write one token in this long is stuck
 
 
 class OwnedLlama:
@@ -262,6 +268,83 @@ class OwnedLlama:
                 return (await client.get(url + '/health', headers={'Authorization': 'Bearer ' + key})).status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def responds(self, cancel, timeout=None):
+        """Whether the server still computes: it is asked for one token. Its /health page answers
+        even when the model is stuck, so that would not tell."""
+        if not self.url:
+            return True
+        timeout = timeout or FROZEN_PROBE_SECONDS
+
+        async def probe():
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(self.url + '/v1/chat/completions',
+                                             headers={'Authorization': 'Bearer ' + self.key},
+                                             json=dict(messages=[{'role': 'user', 'content': 'ok'}], max_tokens=1))
+                # refused as a request (4xx) or still loading (503): alive; a 500 cannot compute
+                return response.status_code != 500
+
+        try:
+            answer = await self._within(probe(), cancel, timeout)
+        except httpx.TimeoutException:
+            answer = None
+        except httpx.HTTPError:              # refused: the process has ended
+            return False
+        if answer is None and self.shared:
+            # the token did not come in time: a shared server may only be busy, all its slots
+            # writing for other applications (the check waits in the queue then)
+            return await self.others_progress(cancel)
+        return bool(answer)
+
+    async def others_progress(self, cancel, wait=3.0):
+        """Whether the server's busy slots move on: /slots is read twice, *wait* seconds apart.
+        It is answered between two computing steps, so a server stuck in one does not answer it."""
+        async def slots():
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.get(self.url + '/slots', headers={'Authorization': 'Bearer ' + self.key})
+                found = response.json() if response.status_code == 200 else None
+                return [s for s in found if s.get('is_processing')] if isinstance(found, list) else None
+        try:
+            before = await self._within(slots(), cancel, 6)
+            if not before:
+                return False             # nothing to wait for, yet our token did not come
+            await self._within(asyncio.sleep(wait), cancel, wait + 1)
+            after = await self._within(slots(), cancel, 6)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return False
+        return bool(after) and after != before
+
+    @staticmethod
+    async def _within(work, cancel, timeout):
+        """Await *work*; None after *timeout* seconds; the Stop button raises InterruptedError."""
+        task = asyncio.ensure_future(work)
+        try:
+            started = time.monotonic()
+            while not task.done():
+                if cancel.is_set():
+                    raise InterruptedError('Generation stopped; inspect completed edits before continuing')
+                if time.monotonic() - started > timeout:
+                    return None
+                await asyncio.sleep(.1)
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, httpx.HTTPError):
+                    pass
+
+    def kill(self):
+        """End a server that no longer answers -- a shared one too, although other applications hold
+        it: theirs cannot use it either, and their next message starts or joins a new one."""
+        if self.shared:
+            from . import shared_server
+            job = self.shared.get('job')
+            shared_server.end_job(job)
+            shared_server.forget(self.config, job)
+        self.stop()
+        self.url = None
 
     async def _use_shared(self, executable, model, emit):
         """Use the server another application started, when its settings are this one's.
@@ -393,8 +476,14 @@ class OwnedLlama:
                 self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait(timeout=3)
-        _RUNNING.discard(self.process)
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    # stuck in the graphics driver: the log and job are still let go below; closing
+                    # the job ends it once it can be ended, or stop_all tries again at exit
+                    logger.warning('llama-server (pid %s) did not end within 6 s', self.process.pid)
+        if self.process is None or self.process.poll() is not None:
+            _RUNNING.discard(self.process)
         if self.process is not None and self.job:
             from . import shared_server
             shared_server.close_job(self.job)   # this server's job (its process has ended)

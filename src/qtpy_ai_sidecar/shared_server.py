@@ -148,6 +148,24 @@ def open_job(name):
     return handle or None
 
 
+def end_job(name):
+    """End the server in the job *name*, whoever else holds it (a server that stopped computing).
+    False when the job is gone."""
+    if not available() or not name:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    k = _kernel32()
+    k.TerminateJobObject.argtypes = (wintypes.HANDLE, ctypes.c_uint)
+    handle = k.OpenJobObjectW(0x0008, False, name)               # JOB_OBJECT_TERMINATE
+    if not handle:
+        return False
+    try:
+        return bool(k.TerminateJobObject(handle, 1))
+    finally:
+        k.CloseHandle(handle)
+
+
 def close_job(handle):
     """Give up this application's hold: the server stops if no other application holds it."""
     if handle and available():

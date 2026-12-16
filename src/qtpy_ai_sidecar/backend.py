@@ -264,8 +264,26 @@ class ModelClient:
         self.secret_sink = secret_sink
         from .runtime import OwnedLlama
         self.runtime = OwnedLlama(config) if config.runtime else None
+        self.on_restart = lambda details: None       # the chat journals a restarted local server
 
     async def complete(self, messages, tools, cancel, emit, max_tokens=None, final_only=False):
+        """One model reply. A local server of this application that stopped computing is restarted and
+        asked once more: nothing of the unfinished reply was run, and waiting longer would not help
+        (llama-server took a request and logged nothing for 120 s, then kept the next one waiting,
+        2026-12-15)."""
+        try:
+            return await self._complete(messages, tools, cancel, emit, max_tokens, final_only)
+        except GenerationTimeout as exc:
+            # a long reply also times out: only a server that cannot write one token any more is restarted
+            responds = getattr(self.runtime, 'responds', None)
+            if self.config.provider != 'local' or responds is None or await responds(cancel):
+                raise
+            emit('status', 'The local model stopped answering: restarting it, then asking again…')
+            self.on_restart({'cause': str(exc), 'retried': True})
+            self.runtime.kill()
+        return await self._complete(messages, tools, cancel, emit, max_tokens, final_only)
+
+    async def _complete(self, messages, tools, cancel, emit, max_tokens, final_only):
         headers = {}
         base_url = self.config.base_url
         # shouted MUST / NEVER / IMPORTANT in normal case for frontier cloud models,

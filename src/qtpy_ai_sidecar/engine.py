@@ -105,6 +105,8 @@ class Engine:
         self.hub_factory = hub_factory
         self.journal = Journal(config.storage())
         self.backend = backend or ModelClient(config, self.journal.add_secret)
+        if isinstance(self.backend, ModelClient):
+            self.backend.on_restart = lambda details: self.journal.record('server_restart', details)
         self.messages = [{'role': 'system', 'content': SYSTEM + '\n' + config.instructions}]
         self.cancel = threading.Event()
         self.uncertain = False
