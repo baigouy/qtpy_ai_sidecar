@@ -13,7 +13,7 @@ from qtpy.QtGui import QImage, QPixmap, QFont, QIcon, QIconEngine, QPainter
 from qtpy.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
     QFrame, QLabel, QTextBrowser, QPlainTextEdit, QPushButton, QProgressBar,
     QFileDialog, QToolButton, QMenu, QCheckBox, QSizePolicy, QDialog, QFormLayout, QSpinBox, QComboBox, QDialogButtonBox, QSlider,
-    QMessageBox, QSpacerItem)
+    QMessageBox)
 import qtawesome as qta
 from .engine import Engine
 from .config import DEFAULT_NOTICE, DEFAULT_REMOTE_NOTICE
@@ -182,9 +182,10 @@ class Footer(QWidget):
         self.row = QHBoxLayout()
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(8)
-        self.row.addWidget(status)
-        self.gap = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.row.addItem(self.gap)                  # pushes the bar right; nothing once the notice is there
+        self.bar, self.count = bar, count
+        # the status takes the free width (a word-wrapped label otherwise wraps a short
+        # sentence onto two lines and pushes the warnings to a third)
+        self.row.addWidget(status, 1)
         self.row.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
         self.row.addWidget(count)
         outer = QVBoxLayout(self)
@@ -197,23 +198,27 @@ class Footer(QWidget):
             if isinstance(label, StatusLabel):
                 label.changed.connect(self.place_notice)
 
+    def _advance(self, label):
+        return label.fontMetrics().horizontalAdvance(label.text()) + 4
+
     def place_notice(self):
-        others = sum(self.row.itemAt(i).widget().sizeHint().width() + self.row.spacing()
-                     for i in range(self.row.count())
-                     if self.row.itemAt(i).widget() not in (None, self.notice))
-        needed = self.notice.fontMetrics().horizontalAdvance(self.notice.text()) + 12
-        inline = others + needed <= self.width() - 12
+        room = self.width() - 12
+        status = self._advance(self.status)
+        others = self.bar.width() + self._advance(self.count) + 3 * self.row.spacing()
+        inline = status + self._advance(self.notice) + others <= room
+        # the status never narrower than its text while that fits (no needless wrapping)
+        self.status.setMinimumWidth(min(status, max(0, room - others - (self._advance(self.notice) if inline else 0))))
         if inline == self.inline:
             return
         self.inline = inline
         if inline:
             self.layout().removeWidget(self.notice)
             self.row.insertWidget(1, self.notice, 1)
-            self.gap.changeSize(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+            self.row.setStretchFactor(self.status, 0)
         else:
             self.row.removeWidget(self.notice)
             self.layout().addWidget(self.notice)
-            self.gap.changeSize(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            self.row.setStretchFactor(self.status, 1)
         self.row.invalidate()
 
     def resizeEvent(self, event):
