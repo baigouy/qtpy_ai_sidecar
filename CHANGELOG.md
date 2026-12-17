@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Less room under the conversation: the message box is one line high and grows with the text (up to eight lines); the status, the warnings and how full the context is (a small bar and "73k / 328k", every detail in its tooltip) share one smaller line, the warnings moving to a line of their own only when the panel is too narrow for them; the two warnings have one sign, one line, and a shorter default online wording.
+
 ## 0.1.26 — 2026-12-16
 
 - Nothing the model read is cut without a word: a tool result goes whole while the context holds it; cut only when it cannot (at most a quarter of a small context kept), and the chat says so. Older results are shortened, and the local model's conversation summarized, only once the context is 90% full (it was always, and from 60%), with a message in the chat.

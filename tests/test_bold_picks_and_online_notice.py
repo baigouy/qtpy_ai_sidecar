@@ -68,9 +68,9 @@ def test_online_provider_notice_only_when_data_leaves_the_computer(tmp_path, mon
                     notice='Check every panel.', remote_notice='Sent to {provider} at {host}: text and images.')
     assert online.online_host() == 'api.mistral.ai'
     dock.replace_engine(online)
-    lines = dock.notice.text().splitlines()
-    assert lines[0] == '⚠ Check every panel.'
-    assert lines[1].startswith('⚠ Sent to ') and 'api.mistral.ai' in lines[1] and 'Mistral' in lines[1]
+    lines = dock.notice.toolTip().splitlines()
+    assert lines[0] == 'Check every panel.' and dock.notice.text().count('⚠') == 1
+    assert lines[1].startswith('Sent to ') and 'api.mistral.ai' in lines[1] and 'Mistral' in lines[1]
     default = Config(application='Demo', state_dir=str(tmp_path), provider='openrouter',
                      base_url='https://openrouter.ai/api/v1', model='openrouter/free')
     dock.replace_engine(default)
@@ -80,7 +80,7 @@ def test_online_provider_notice_only_when_data_leaves_the_computer(tmp_path, mon
                   base_url='http://127.0.0.1:8080/v1', model='m')
     assert loop.online_host() is None
     dock.replace_engine(loop)
-    assert len(dock.notice.text().splitlines()) == 1
+    assert len(dock.notice.toolTip().splitlines()) == 1
     dock.shutdown()
     dock.close()
 

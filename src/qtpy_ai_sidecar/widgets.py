@@ -13,7 +13,7 @@ from qtpy.QtGui import QImage, QPixmap, QFont, QIcon, QIconEngine, QPainter
 from qtpy.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
     QFrame, QLabel, QTextBrowser, QPlainTextEdit, QPushButton, QProgressBar,
     QFileDialog, QToolButton, QMenu, QCheckBox, QSizePolicy, QDialog, QFormLayout, QSpinBox, QComboBox, QDialogButtonBox, QSlider,
-    QMessageBox)
+    QMessageBox, QSpacerItem)
 import qtawesome as qta
 from .engine import Engine
 from .config import DEFAULT_NOTICE, DEFAULT_REMOTE_NOTICE
@@ -131,7 +131,28 @@ def snapshot_caption(sees_images):
 
 
 class Composer(QPlainTextEdit):
+    """The message box: one line high, growing with what is typed up to eight lines
+    (user 2026-12-17: the fixed box took room the conversation needs)."""
     submitted = Signal()
+    MIN_LINES, MAX_LINES = 1, 8
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.textChanged.connect(self.fit_height)
+        self.fit_height()
+
+    def fit_height(self):
+        lines = max(self.MIN_LINES, min(self.MAX_LINES, round(self.document().size().height())))
+        extra = (self.contentsMargins().top() + self.contentsMargins().bottom()
+                 + 2 * round(self.document().documentMargin()) + 12)    # the stylesheet's padding
+        height = lines * self.fontMetrics().lineSpacing() + extra
+        if height != self.height():
+            self.setFixedHeight(height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():      # rewrapped: the line count changed
+            QTimer.singleShot(0, self.fit_height)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -139,6 +160,76 @@ class Composer(QPlainTextEdit):
             event.accept()
         else:
             super().keyPressEvent(event)
+
+
+class StatusLabel(QLabel):
+    """A label that says when its text changes (the footer then re-places the warnings)."""
+    changed = Signal()
+
+    def setText(self, text):
+        if text != self.text():
+            super().setText(text)
+            self.changed.emit()
+
+
+class Footer(QWidget):
+    """The line under the message box: status · warnings · context bar and count. The warnings
+    stay on that line while they fit in one line there, else they get a line of their own."""
+
+    def __init__(self, status, notice, bar, count):
+        super().__init__()
+        self.status, self.notice = status, notice
+        self.row = QHBoxLayout()
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(8)
+        self.row.addWidget(status)
+        self.gap = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.row.addItem(self.gap)                  # pushes the bar right; nothing once the notice is there
+        self.row.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.row.addWidget(count)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 0, 6, 0)
+        outer.setSpacing(0)
+        outer.addLayout(self.row)
+        outer.addWidget(notice)
+        self.inline = False
+        for label in (status, count):
+            if isinstance(label, StatusLabel):
+                label.changed.connect(self.place_notice)
+
+    def place_notice(self):
+        others = sum(self.row.itemAt(i).widget().sizeHint().width() + self.row.spacing()
+                     for i in range(self.row.count())
+                     if self.row.itemAt(i).widget() not in (None, self.notice))
+        needed = self.notice.fontMetrics().horizontalAdvance(self.notice.text()) + 12
+        inline = others + needed <= self.width() - 12
+        if inline == self.inline:
+            return
+        self.inline = inline
+        if inline:
+            self.layout().removeWidget(self.notice)
+            self.row.insertWidget(1, self.notice, 1)
+            self.gap.changeSize(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        else:
+            self.row.removeWidget(self.notice)
+            self.layout().addWidget(self.notice)
+            self.gap.changeSize(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.row.invalidate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place_notice()
+
+
+def short_count(n):
+    """A token count in a few characters: 950, 7.3k, 73k, 1.0M."""
+    if n < 1000:
+        return str(n)
+    if n < 10000:
+        return f'{n / 1000:.1f}k'
+    if n < 1000000:
+        return f'{round(n / 1000)}k'
+    return f'{n / 1000000:.1f}M'
 
 
 def choices(text, lists=True):
@@ -784,13 +875,12 @@ class AssistantDock(QDockWidget):
         self.composer_frame = QFrame()
         self.composer_frame.setObjectName('composerFrame')
         composer_layout = QVBoxLayout(self.composer_frame)
-        composer_layout.setContentsMargins(10, 8, 10, 8)
-        composer_layout.setSpacing(6)
+        composer_layout.setContentsMargins(10, 4, 8, 6)
+        composer_layout.setSpacing(2)
         root.addWidget(self.composer_frame)
         self.input = Composer(self.composer_frame)
         self.input.setObjectName('composerInput')
         self.input.setPlaceholderText('Ask about your application…  Enter sends · Shift+Enter adds a line')
-        self.input.setFixedHeight(76)
         self.input.submitted.connect(self.send)
         # said over a text filled in from outside (compose.py), until it is sent or cleared
         self.compose_note = QLabel(self.composer_frame)
@@ -883,23 +973,37 @@ class AssistantDock(QDockWidget):
         self.stop = self.send_button  # Same control; retained for integration compatibility.
         controls.addWidget(self.send_button)
         composer_layout.addLayout(controls)
-        self.status = QLabel('Ready')
+        # one small line under the box: the status, then how full the context is as a bar and
+        # "73k / 328k" (the details in its tooltip); the warnings on that line when they fit,
+        # else on one line of their own (user 2026-12-17: "Finished", the context and two long
+        # warnings took five lines)
+        self.status = StatusLabel('Ready')
+        self.status.setObjectName('chatStatus')
         self.status.setWordWrap(True)
-        root.addWidget(self.status)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.setMaximumHeight(6)
-        self.progress.hide()
-        root.addWidget(self.progress)
-        self.context = QLabel()
-        self.context.setWordWrap(True)
-        root.addWidget(self.context)
-        self.show_context()
         # always shown: the host may word it for its own risks (config.notice)
         self.notice = QLabel()
         self.notice.setObjectName('modelNotice')
         self.notice.setWordWrap(True)
-        root.addWidget(self.notice)
+        self.context_bar = QProgressBar()
+        self.context_bar.setObjectName('contextBar')
+        self.context_bar.setRange(0, 1000)
+        self.context_bar.setTextVisible(False)
+        self.context_bar.setFixedSize(64, 6)
+        self.context = StatusLabel()
+        self.context.setObjectName('contextLabel')
+        self.footer = Footer(self.status, self.notice, self.context_bar, self.context)
+        root.addWidget(self.footer)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setMaximumHeight(4)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        root.addWidget(self.progress)
+        self.show_context()
+        for label in (self.status, self.context, self.notice):
+            font = label.font()
+            font.setPointSizeF(font.pointSizeF() * 0.9)
+            label.setFont(font)
         self.update_notice()
         self.apply_colours()
         self.message_event.connect(self.receive)
@@ -1797,7 +1901,7 @@ class AssistantDock(QDockWidget):
         if not hasattr(self, 'notice'):
             return
         config = self.engine.config
-        lines = ['⚠ ' + (config.notice.strip() or DEFAULT_NOTICE)]
+        parts = [config.notice.strip() or DEFAULT_NOTICE]
         host = config.online_host()
         if host:
             template = config.remote_notice.strip() or DEFAULT_REMOTE_NOTICE
@@ -1805,8 +1909,12 @@ class AssistantDock(QDockWidget):
                 text = template.format(provider=self.provider_name(), host=host)
             except (KeyError, IndexError, ValueError):     # a host's template with other fields
                 text = template
-            lines.append('⚠ ' + text)
-        self.notice.setText('\n'.join(lines))
+            parts.append(text)
+        # one warning sign, one line (wrapped only when the panel is narrow)
+        self.notice.setText('⚠ ' + '  ·  '.join(parts))
+        self.notice.setToolTip('\n'.join(parts))
+        if hasattr(self, 'footer'):
+            self.footer.place_notice()
 
     def show_context(self):
         """Estimated use (characters / 3) of the Context tokens setting, and the
@@ -1830,7 +1938,21 @@ class AssistantDock(QDockWidget):
                      + (f' ({cached:,} from the cache)' if isinstance(cached, int) and cached else '')
                      + f', {written:,} written'
                      + (f' ({thought:,} thinking)' if isinstance(thought, int) and thought else ''))
-        self.context.setText(text)
+        # shown: a bar and "73k / 328k"; every detail above is the tooltip
+        fraction = min(1.0, estimate / config.context_tokens) if estimate and config.context_tokens else 0.0
+        short = f'{short_count(estimate) if estimate is not None else "–"} / {short_count(config.context_tokens)}'
+        if window and window < config.context_tokens:
+            short = '⚠ ' + short
+        level = 'full' if fraction >= 0.9 else 'high' if fraction >= 0.7 else ''
+        if self.context_bar.property('level') != level:
+            self.context_bar.setProperty('level', level)
+            self.context_bar.style().unpolish(self.context_bar)
+            self.context_bar.style().polish(self.context_bar)
+        self.context_bar.setValue(round(fraction * 1000))
+        self.context.setText(short)
+        for widget in (self.context, self.context_bar):
+            widget.setToolTip(text)
+        self.context_details = text
 
     def change_model(self, model):
         """Another model of the same connection (same address and key): the

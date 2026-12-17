@@ -5,8 +5,7 @@ import json
 # true of every model and every host: hosts may word it for their own risks
 DEFAULT_NOTICE = 'Models can make mistakes. Check what they do.'
 # shown only when the model is not on this computer; {provider} and {host} are filled in
-DEFAULT_REMOTE_NOTICE = ('Online provider ({provider}, {host}): your messages, the content the chat reads '
-                         'and any images are sent outside this computer, to that provider.')
+DEFAULT_REMOTE_NOTICE = 'Online ({provider}, {host}): your messages, what the chat reads and images go outside this computer.'
 LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
 VISION_MODES = ('auto', 'on', 'text', 'none')
 CHAT_LAYOUTS = ('bubbles', 'compact')

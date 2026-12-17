@@ -81,6 +81,11 @@ def tokens(palette=None):
 def panel_qss(t):
     """The chat panel's stylesheet in the colours *t* (from tokens())."""
     return f'''QLabel#modelNotice {{color:{t['warning']};}}
+        QLabel#chatStatus, QLabel#contextLabel {{color:{t['muted']};}}
+        QProgressBar#contextBar {{background:{t['border']};border:0;border-radius:3px;}}
+        QProgressBar#contextBar::chunk {{background:{t['accent']};border-radius:3px;}}
+        QProgressBar#contextBar[level="high"]::chunk {{background:{t['warning']};}}
+        QProgressBar#contextBar[level="full"]::chunk {{background:{t['danger']};}}
         QLabel#composeNote {{color:{t['muted']};font-style:italic;}}
         QWidget#sidecarBody {{background:{t['window']};color:{t['text']};}}
         QFrame#composerFrame {{background:{t['base']};border:1px solid {t['border']};border-radius:18px;}}

@@ -120,7 +120,7 @@ def test_model_picker_in_composer_lists_switches_and_shows_key_state(tmp_path, m
     tips = [picker.itemData(i, Qt.ItemDataRole.ToolTipRole) for i in range(2)]
     assert tips == ['mistral-large-4: reads images, thinks before answering, context window 1,048,576 tokens',
                     'zai-glm-latest: text only, thinks before answering, context window 131,072 tokens']
-    assert 'model window 1,048,576' in dock.context.text() and 'smaller' not in dock.context.text()
+    assert 'model window 1,048,576' in dock.context.toolTip() and 'smaller' not in dock.context.toolTip()
     assert picker.view().minimumWidth() > picker.view().fontMetrics().horizontalAdvance('mistral-large-4')
     assert picker.view().textElideMode() == Qt.TextElideMode.ElideMiddle      # the name's end stays visible
     assert 'stored' in picker.key_label.toolTip()
@@ -135,7 +135,7 @@ def test_model_picker_in_composer_lists_switches_and_shows_key_state(tmp_path, m
     assert len(dock.engine.messages) == before                     # conversation kept
     dock.engine.config.context_tokens = 200000
     dock.show_context()
-    assert 'model window 131,072 — smaller than the setting' in dock.context.text()
+    assert 'model window 131,072 — smaller than the setting' in dock.context.toolTip() and dock.context.text().startswith('⚠')
     import json
     assert json.loads((tmp_path / 'connection.json').read_text(encoding='utf-8'))['model'] == 'zai-glm-latest'
     dock.shutdown()
@@ -186,10 +186,11 @@ def test_server_usage_is_one_short_phrase_not_raw_json(tmp_path):
     dock.receive('usage', {'prompt_tokens': 8447, 'total_tokens': 8878, 'completion_tokens': 431,
                            'prompt_tokens_details': {'cached_tokens': 0},
                            'completion_tokens_details': {'reasoning_tokens': 409}, 'service_tier': 'standard'})
-    text = dock.context.text()
+    text = dock.context.toolTip()
     assert '{' not in text and 'last reply: 8,447 tokens sent, 431 written (409 thinking)' in text
     dock.receive('context', {'estimated_tokens': 9000, 'context_tokens': 32768, 'output_tokens': 8192})
-    assert 'Context ≈ 9,000' in dock.context.text() and 'last reply' in dock.context.text()   # kept
+    assert 'Context ≈ 9,000' in dock.context.toolTip() and 'last reply' in dock.context.toolTip()   # kept
+    assert dock.context.text() == '9.0k / 33k' and dock.context_bar.value() == round(9000 / 32768 * 1000)
     dock.shutdown()
     dock.close()
 
