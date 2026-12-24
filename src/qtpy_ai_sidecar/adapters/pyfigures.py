@@ -739,6 +739,10 @@ class PyFiguresAdapter:
             # (2026-11-12): the LUT it had before, named in the last reply, is not invented
             reverting=re.search(r'\b(?:as it was|as they were|as before|like before|put (?:it|them) back|revert\w*|go back|'
                                 r'undo|previous|comme avant|remet\w*)\b',spoken)
+            # "put its colours back as they were": NONE is exactly that, never an invented colour
+            # (it was refused with the whole batch, mistral-5-nano, 2026-12-24)
+            if unnamed and reverting:
+                unnamed=[u for u in unnamed if stem(u) not in ('default','none')]
             compact=re.sub(r'[^a-z]','',offered)
             if unnamed and reverting and all(stem(u).replace(' ','') in compact for u in unnamed):
                 unnamed=[]
@@ -1463,6 +1467,11 @@ class PyFiguresAdapter:
             content=title+' passes the measured technical checks for this target. '+(target_line[0] if target_line else '')+' Scientific content and statistical assumptions still require review.'
         else:
             content='Technical readiness is incomplete; no ready verdict can be given. Specify a valid journal/physical target and resolve unavailable checks.'
+        if reply.strip() and re.search(r'\b(?:legend|caption|export|save|write|explain|describe|list|then|also|finally|'
+                                       r'l[ée]gende)\b',request,re.I):
+            # more was asked than the verdict: "check it for Nature, then write the legend" lost
+            # the legend, the whole answer being replaced (2026-12-24)
+            content=reply.rstrip()+'\n\n**Measured by PyFigures:** '+content[0].lower()+content[1:]
         return {'content':content,'evidence':evidence}
 
     def begin(self, text):

@@ -23,6 +23,17 @@ CHECK_NUDGE = 2
 # reads in a row after which tools are switched off; one more than the nudge so a step that
 # genuinely needs a few reads before its next edit is not cut short
 CHECK_STOP = 4
+# a request of several numbered parts looks things up between them: "1) scale bars 2) a zoom
+# 3) magenta for red" was cut off while it read the channels for part 3 (2026-12-24)
+PARTS_CHECK_STOP = 10
+_PART = re.compile(r'(?:^|[\n:;.]\s*)\(?(?:\d{1,2}|[a-e])[).](?=\s)')
+
+
+def check_stop(text):
+    """Reads in a row after an edit before the tools are switched off, for this request."""
+    return PARTS_CHECK_STOP if len(_PART.findall(str(text or ''))) >= 2 else CHECK_STOP
+
+
 # looks (previews, reads) in a row before any edit: "an arrow at the dividing cell" was
 # 18 previews and no arrow; "rotate so the embryo is horizontal", 7 previews (Mistral
 # Large 4, 2026-11-18). At the nudge: act on a best estimate or ask one question; at the
@@ -775,7 +786,7 @@ class Engine:
                         self.messages.append(summary);self.record('assistant',summary['content'],emit)
                         interrupted=False
                         return
-                    if edited and check_streak >= CHECK_STOP:
+                    if edited and check_streak >= check_stop(text):
                         # told to answer and still re-reading (Mistral Large 4 read 3 more values and
                         # previewed, 2026-11-12): tools off, answer from what is verified
                         emit('status','Changes applied and checked; answering')
