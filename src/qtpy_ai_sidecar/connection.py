@@ -18,12 +18,12 @@ PRESETS = {'local': 'http://127.0.0.1:1234/v1', 'openai': 'https://api.openai.co
 # Free tiers listed at github.com/nejib1/Free-LLM (2026-11-03): IteraCompute's
 # model list marks qwen/qwen3.8-27b free; NVIDIA NIM lists the Nemotron VL id
 # (Hetzner's inference API, listed there too, turned out not to be free);
-# Mistral Large 4 (1M context, reads images; mistral-large-latest was still
-# Large 3 on Mistral's model list, 2026-11-03). Mistral also serves Z.ai's GLM
-# models (zai-glm-*) with the same key; 'List models…' shows them.
+# Mistral 5 Nano rather than Large 4, the default until then (user, 2026-12-24).
+# Mistral also serves Z.ai's GLM models (zai-glm-*) with the same key; 'List models…'
+# shows them.
 DEFAULT_MODELS = {'openrouter': 'openrouter/free', 'groq': 'qwen/qwen3.8-27b',
                   'iteracompute': 'qwen/qwen3.8-27b', 'nvidia': 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-                  'mistral': 'mistral-large-4', 'relay': 'claude-code'}
+                  'mistral': 'mistral-5-nano', 'relay': 'claude-code'}
 READS_IMAGES = '  (reads images)'
 # how these providers' keys begin: a key pasted with the wrong provider still
 # selected would otherwise replace that provider's stored key (2026-11-03)
