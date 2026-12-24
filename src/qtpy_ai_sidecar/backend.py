@@ -316,19 +316,19 @@ class ModelClient:
         # reuse what was already read only up to the first difference (all system messages
         # used to be merged at the front, so the per-turn host state broke every cache)
         transport = cache_friendly(messages)
+        # no temperature or other sampling setting: each model keeps its own defaults (user,
+        # 2026-12-24). 0.2 was sent, and mistral-5-nano refused every request for it
         payload = dict(model=self.config.model, messages=transport, stream=True,
-                       max_tokens=max_tokens or self.config.output_tokens, temperature=0.2,
+                       max_tokens=max_tokens or self.config.output_tokens,
                        stream_options={'include_usage': True})
         if self.config.provider in ('openai', 'mistral'):
             # routes the conversation's requests to the same cache (cached input: 10 % of the price)
             payload['prompt_cache_key'] = cache_key(messages)
         if self.config.provider == 'openai':
             payload['max_completion_tokens'] = payload.pop('max_tokens')
-            payload.pop('temperature')
             payload['store'] = False
         elif self.config.provider == 'openrouter':
             headers['X-Title'] = 'QtPy AI Sidecar'
-            payload.pop('temperature')
             payload['messages'] = transport = mark_cache_points(transport, self.config.model)
         elif self.config.provider == 'groq':
             # reasoning stays out of the reply text (Qwen would otherwise put <think> in it);

@@ -190,7 +190,7 @@ class Embedder:
             raise EmbeddingsUnavailable('No vision model for image descriptions: name one in Embeddings… '
                                         '(the local server must serve it)')
         url = self.base_url + '/chat/completions'
-        payload = {'model': self.vision_model, 'max_tokens': max_tokens, 'temperature': 0,
+        payload = {'model': self.vision_model, 'max_tokens': max_tokens,
                    'messages': [{'role': 'user', 'content': [
                        {'type': 'text', 'text': prompt},
                        {'type': 'image_url', 'image_url': {
