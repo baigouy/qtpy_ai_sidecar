@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.27 — 2026-12-25
 
+- No temperature is sent: each model keeps its own default settings (mistral-5-nano refused every request).
+- Mistral: mistral-5-nano is the default model (was mistral-large-4).
+- Chat rules found too strict with mistral-5-nano: colours put back, requests in several parts, answers kept beside the journal verdict.
 - Less room under the conversation: the message box is one line high and grows with the text (up to eight lines); the status, the warnings and how full the context is (a small bar and "73k / 328k", every detail in its tooltip) share one smaller line, the warnings moving to a line of their own only when the panel is too narrow for them; the two warnings have one sign, one line, and a shorter default online wording.
 
 ## 0.1.26 — 2026-12-16
